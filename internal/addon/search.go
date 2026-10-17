@@ -10,22 +10,10 @@ import (
 
 const ADDON_BASE_FILE_NAME = "manifest.json"
 
-var addonTypeMap = map[string][]string{
-	"behavior_packs": {"data", "script"},
-	"resource_packs": {"resources"},
-}
-
-type Addon struct {
-	Name     string
-	Behavior struct {
-		Has        bool
-		HasScripts bool
-		PackPath   string
-	}
-	Resource struct {
-		Has      bool
-		PackPath string
-	}
+var addonTypeMap = map[string]string{
+	"data":      "behavior",
+	"script":    "behavior",
+	"resources": "resource",
 }
 
 func findAddonDirs(targetPath string) ([]string, error) {
@@ -58,9 +46,37 @@ func findAddonDirs(targetPath string) ([]string, error) {
 	return foundDirs, nil
 }
 
+func createAddonEntries(addonDirs []string) ([]AddonEntry, error) {
+	var addonEntries []AddonEntry
+
+	for _, a := range addonDirs {
+		manifestPath := filepath.Join(a, ADDON_BASE_FILE_NAME)
+		manifest, err := LoadManifest(manifestPath)
+		if err != nil {
+			return nil, err
+		}
+
+		var flag string
+		// pack flag
+		for _, m := range manifest.Modules {
+			if addonTypeMap[m.Type] != "" {
+				flag = addonTypeMap[m.Type]
+				break
+			}
+		}
+		if flag == "" {
+			return nil, fmt.Errorf("missing addon type from (%q). requires type ('data','script' or 'resources') in manifest.modules", manifestPath)
+		}
+
+		addonEntries = append(addonEntries, AddonEntry{Dir: a, Manifest: manifest, Type: flag})
+	}
+
+	return addonEntries, nil
+}
+
 func SearchAddons(rootPath string) ([]Addon, error) {
 	if info, err := os.Stat(rootPath); errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("%q is missing: %w", rootPath, err)
+		return nil, fmt.Errorf("missing path %q: %w", rootPath, err)
 	} else if err != nil {
 		return nil, err
 	} else if !info.IsDir() {
@@ -75,29 +91,17 @@ func SearchAddons(rootPath string) ([]Addon, error) {
 		return nil, fmt.Errorf("missing addon directory %q", rootPath)
 	}
 
-	var addons []Addon
-	for _, a := range addonDirs {
-		dirs, err := os.ReadDir(a)
-		if err != nil {
-			return nil, fmt.Errorf("failed to read directory %q: %w", a, err)
-		}
-		for _, d := range dirs {
-			// if !d.IsDir() && d.Name() == ADDON_BASE_FILE_NAME {
-			// 	manifestPath := filepath.Join(a, d.Name())
-			// 	manifest, err := LoadManifest(manifestPath)
-			// 	if err != nil {
-			// 		return nil, err
-			// 	}
-			// 	// name 
-			// 	addonName := manifest.Header.Name
-			// 	if len(addonName) == 0 {
-			// 		return nil, fmt.Errorf("missing addon name from manifest %q", manifestPath)
-			// 	}
-			// 	// behavior
-			// }
-		}
+	addonEntries, err := createAddonEntries(addonDirs)
+	if err != nil {
+		return nil, err
 	}
 
+	var addons []Addon
+	var skipUUID []string
+
+	for _, addon := range addonEntries {
+
+	}
 
 	return nil, nil
 }
