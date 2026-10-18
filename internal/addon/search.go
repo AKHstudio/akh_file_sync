@@ -74,6 +74,24 @@ func createAddonEntries(addonDirs []string) ([]AddonEntry, error) {
 	return addonEntries, nil
 }
 
+func hasScript(manifest Manifest) bool {
+	for _, m := range manifest.Modules {
+		if m.Type == "script" {
+			return true
+		}
+	}
+
+	return false
+}
+
+func (a *Addon) addPack(e AddonEntry) {
+	if e.Type == "resource" {
+		a.Resource = append(a.Resource, AddonResource{PackPath: e.Dir, UUID: e.Manifest.Header.UUID, Manifest: e.Manifest})
+	} else {
+		a.Behavior = append(a.Behavior, AddonBehavior{PackPath: e.Dir, HasScripts: hasScript(e.Manifest), UUID: e.Manifest.Header.UUID, Manifest: e.Manifest})
+	}
+}
+
 func SearchAddons(rootPath string) ([]Addon, error) {
 	if info, err := os.Stat(rootPath); errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("missing path %q: %w", rootPath, err)
@@ -96,12 +114,45 @@ func SearchAddons(rootPath string) ([]Addon, error) {
 		return nil, err
 	}
 
-	var addons []Addon
-	var skipUUID []string
+	byUUID := make(map[string]int, len(addonEntries))
+	for i, e := range addonEntries {
+		byUUID[e.Manifest.Header.UUID] = i
+	}
+	used := make([]bool, len(addonEntries))
 
-	for _, addon := range addonEntries {
-
+	var order []int
+	for i, e := range addonEntries {
+		if e.Type != "resource" {
+			order = append(order, i)
+		}
+	}
+	for i, e := range addonEntries {
+		if e.Type == "resource" {
+			order = append(order, i)
+		}
 	}
 
-	return nil, nil
+	var addons []Addon
+	for _, i := range order {
+		if used[i] {
+			continue
+		}
+		used[i] = true
+		entry := addonEntries[i]
+		addon := Addon{Name: entry.Manifest.Header.Name, Version: entry.Manifest.Header.Version}
+		addon.addPack(entry)
+
+		for _, d := range entry.Manifest.Dependencies {
+			if d.UUID == "" {
+				continue
+			}
+			if j, ok := byUUID[d.UUID]; ok && !used[j] {
+				used[j] = true
+				addon.addPack(addonEntries[j])
+			}
+		}
+		addons = append(addons, addon)
+	}
+
+	return addons, nil
 }
