@@ -9,17 +9,19 @@ type AddonEntry struct {
 type Addon struct {
 	Name     string
 	Version  string
-	Behavior []struct {
-		Has        bool
-		HasScripts bool
-		PackPath   string
-		UUID       string
-		Manifest   Manifest
-	}
-	Resource []struct {
-		Has      bool
-		PackPath string
-		UUID     string
-		Manifest Manifest
-	}
+	Behavior []AddonBehavior
+	Resource []AddonResource
+}
+
+type AddonBehavior struct {
+	PackPath   string
+	HasScripts bool
+	UUID       string
+	Manifest   Manifest
+}
+
+type AddonResource struct {
+	PackPath string
+	UUID     string
+	Manifest Manifest
 }
