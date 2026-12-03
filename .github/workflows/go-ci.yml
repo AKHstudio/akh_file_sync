@@ -1,0 +1,54 @@
+name: Go CI
+
+on:
+  push:
+    branches: [go, release, main]
+  pull_request:
+    branches: [go, release, main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Check formatting
+        shell: bash
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "The following files are not gofmt-formatted:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Check go.mod tidiness
+        shell: bash
+        run: go mod tidy -diff
+
+      - name: Run go vet
+        shell: bash
+        run: go vet ./...
+
+      - name: Build
+        shell: bash
+        run: go build ./...
+
+      - name: Run tests
+        shell: bash
+        run: go test -race -count=1 ./...
