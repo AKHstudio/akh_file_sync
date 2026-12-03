@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	junction "github.com/nyaosorg/go-windows-junction"
 )
 
 func newTestConfig(t *testing.T) config.Config {
@@ -504,4 +506,99 @@ func TestBuildRun_CompileErrorReturnedViaRunWithMessages(t *testing.T) {
 	if len(msgs) == 0 {
 		t.Fatal("expected compiler error messages, got none")
 	}
+}
+
+func TestBuildRun_SyncTargetDirInsideRootDir(t *testing.T) {
+	t.Run("src layout ignores synced copy and link in SyncTargetDir inside RootDir", func(t *testing.T) {
+		cfg := newTestConfig(t)
+		cfg.SyncTargetDir = filepath.Join(cfg.RootDir, "mock_mojang")
+
+		bpUUID := "11111111-1111-4111-8111-111111111111"
+		bpModUUID := "11111111-aaaa-4111-8111-111111111111"
+		scriptModUUID := "11111111-bbbb-4111-8111-111111111111"
+
+		bpSrc := filepath.Join(cfg.SrcDir, "my-addon", "behavior_packs")
+		writePackManifest(t, bpSrc, "My BP", bpUUID, bpScriptModules(bpModUUID, scriptModUUID, "scripts/main.js"), nil)
+		writeFile(t, filepath.Join(bpSrc, "scripts", "main.ts"), `console.log("sync-inside-root");`)
+
+		// Pre-populate SyncTargetDir inside RootDir with a pack sharing the exact same UUID.
+		syncedCopyDir := filepath.Join(cfg.SyncTargetDir, "development_behavior_packs", "akhsync-my-addon")
+		writePackManifest(t, syncedCopyDir, "My BP", bpUUID, bpScriptModules(bpModUUID, scriptModUUID, "scripts/main.js"), nil)
+
+		addons, err := ResolveAddons(cfg, nil)
+		if err != nil {
+			t.Fatalf("ResolveAddons failed when SyncTargetDir is inside RootDir: %v", err)
+		}
+		if len(addons) != 1 || addons[0].ID != "my-addon" {
+			t.Fatalf("ResolveAddons() = %+v, want single addon my-addon", addons)
+		}
+
+		if err := Run(cfg, Options{Only: "all"}); err != nil {
+			t.Fatalf("Run failed when SyncTargetDir is inside RootDir: %v", err)
+		}
+
+		bpDst := filepath.Join(cfg.BuildDir, "my-addon", "behavior_packs")
+		assertExists(t, filepath.Join(bpDst, "manifest.json"))
+		assertExists(t, filepath.Join(bpDst, "scripts", "main.js"))
+
+		// Replace copied dir with an actual junction/symlink pointing to bpDst and rebuild again.
+		if err := os.RemoveAll(syncedCopyDir); err != nil {
+			t.Fatal(err)
+		}
+		if err := junction.Create(bpDst, syncedCopyDir); err != nil {
+			t.Fatalf("failed to create link %q -> %q: %v", syncedCopyDir, bpDst, err)
+		}
+		t.Cleanup(func() { _ = os.Remove(syncedCopyDir) })
+
+		if addons, err = ResolveAddons(cfg, nil); err != nil {
+			t.Fatalf("ResolveAddons with live link in SyncTargetDir failed: %v", err)
+		}
+		if len(addons) != 1 || addons[0].ID != "my-addon" {
+			t.Fatalf("ResolveAddons() with live link = %+v, want single addon my-addon", addons)
+		}
+		if err := Run(cfg, Options{Only: "all"}); err != nil {
+			t.Fatalf("rebuild with live link in SyncTargetDir failed: %v", err)
+		}
+	})
+
+	t.Run("flat-root layout ignores SyncTargetDir inside RootDir and never copies it into BuildDir", func(t *testing.T) {
+		root := filepath.Join(t.TempDir(), "flat-sync-proj")
+		syncTarget := filepath.Join(root, "mock_mojang")
+		cfg := config.Config{
+			SyncTargetDir: syncTarget,
+			WorldDirName:  "world",
+			RootDir:       root,
+			SrcDir:        filepath.Join(root, "src"),
+			BuildDir:      filepath.Join(root, "build"),
+			DistDir:       filepath.Join(root, "dist"),
+			WorldDir:      filepath.Join(root, "world"),
+		}
+
+		bpUUID := "22222222-2222-4222-8222-222222222222"
+		bpModUUID := "22222222-aaaa-4222-8222-222222222222"
+		writePackManifest(t, root, "Flat Sync BP", bpUUID, bpDataModules(bpModUUID), nil)
+		writeFile(t, filepath.Join(root, "pack_icon.png"), "icon")
+
+		// Synced copy with the exact same UUID lives inside RootDir/mock_mojang.
+		syncedDir := filepath.Join(syncTarget, "development_behavior_packs", "akhsync-flat-sync-proj")
+		writePackManifest(t, syncedDir, "Flat Sync BP", bpUUID, bpDataModules(bpModUUID), nil)
+		writeFile(t, filepath.Join(syncTarget, "extra.txt"), "do-not-copy")
+
+		addons, err := ResolveAddons(cfg, nil)
+		if err != nil {
+			t.Fatalf("ResolveAddons failed for flat-root with SyncTargetDir inside RootDir: %v", err)
+		}
+		if len(addons) != 1 || addons[0].ID != "flat-sync-proj" {
+			t.Fatalf("ResolveAddons() = %+v, want single addon flat-sync-proj", addons)
+		}
+
+		if err := Run(cfg, Options{Only: "all"}); err != nil {
+			t.Fatalf("Run failed for flat-root with SyncTargetDir inside RootDir: %v", err)
+		}
+
+		bpDst := filepath.Join(cfg.BuildDir, "flat-sync-proj", "behavior_packs")
+		assertExists(t, filepath.Join(bpDst, "manifest.json"))
+		assertExists(t, filepath.Join(bpDst, "pack_icon.png"))
+		assertNotExists(t, filepath.Join(bpDst, "mock_mojang"))
+	})
 }

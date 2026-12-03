@@ -558,3 +558,116 @@ func TestLink_HeadlessUnsetSyncTargetDirErrorsLazily(t *testing.T) {
 		t.Fatal("expected Link to fail when syncTargetDir cannot be resolved")
 	}
 }
+
+func TestLink_SyncTargetDirInsideRootDir(t *testing.T) {
+	t.Run("src layout Link, repeat Link, and Unlink succeed without ErrDuplicateUUID", func(t *testing.T) {
+		root := t.TempDir()
+		mojang := filepath.Join(root, "mock_mojang")
+		if err := os.MkdirAll(mojang, 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		cfg := config.Config{
+			SyncTargetDir: mojang,
+			WorldDirName:  "world",
+			RootDir:       root,
+			SrcDir:        filepath.Join(root, "src"),
+			BuildDir:      filepath.Join(root, "build"),
+			DistDir:       filepath.Join(root, "dist"),
+			WorldDir:      filepath.Join(root, "world"),
+		}
+
+		bpUUID := "dddddddd-dddd-4ddd-8ddd-ddddddddddd1"
+		rpUUID := "dddddddd-dddd-4ddd-8ddd-ddddddddddd3"
+		writeJSON(t, filepath.Join(cfg.SrcDir, "in-root", "behavior_packs", "manifest.json"),
+			makeBPManifest("InRoot BP", bpUUID, "dddddddd-dddd-4ddd-8ddd-ddddddddddd2", rpUUID))
+		writeJSON(t, filepath.Join(cfg.SrcDir, "in-root", "resource_packs", "manifest.json"),
+			makeRPManifest("InRoot RP", rpUUID, "dddddddd-dddd-4ddd-8ddd-ddddddddddd4"))
+
+		// Build produces real manifests with the exact same UUIDs under cfg.BuildDir.
+		if err := build.Run(cfg, build.Options{Only: "all"}); err != nil {
+			t.Fatalf("build.Run failed: %v", err)
+		}
+
+		bpMount := filepath.Join(mojang, "development_behavior_packs", "akhsync-in-root")
+		rpMount := filepath.Join(mojang, "development_resource_packs", "akhsync-in-root")
+		t.Cleanup(func() {
+			_ = os.Remove(bpMount)
+			_ = os.Remove(rpMount)
+		})
+
+		// 1. Initial Link succeeds.
+		if err := Link(cfg, build.Options{Only: "all"}); err != nil {
+			t.Fatalf("initial Link failed: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(bpMount, "manifest.json")); err != nil {
+			t.Fatalf("expected BP link to resolve to built manifest.json: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(rpMount, "manifest.json")); err != nil {
+			t.Fatalf("expected RP link to resolve to built manifest.json: %v", err)
+		}
+
+		// 2. Repeat Link (idempotent re-sync) succeeds without ErrDuplicateUUID.
+		if err := Link(cfg, build.Options{Only: "all"}); err != nil {
+			t.Fatalf("repeat Link with SyncTargetDir inside RootDir failed: %v", err)
+		}
+		if ok, err := isLink(bpMount); err != nil || !ok {
+			t.Fatalf("expected BP mount %q to remain a valid link: ok=%v err=%v", bpMount, ok, err)
+		}
+		if ok, err := isLink(rpMount); err != nil || !ok {
+			t.Fatalf("expected RP mount %q to remain a valid link: ok=%v err=%v", rpMount, ok, err)
+		}
+
+		// 3. Unlink succeeds cleanly without ErrDuplicateUUID and removes both links.
+		if err := Unlink(cfg, build.Options{Only: "all"}); err != nil {
+			t.Fatalf("Unlink with SyncTargetDir inside RootDir failed: %v", err)
+		}
+		if _, err := os.Lstat(bpMount); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("expected BP link %q removed, lstat=%v", bpMount, err)
+		}
+		if _, err := os.Lstat(rpMount); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("expected RP link %q removed, lstat=%v", rpMount, err)
+		}
+	})
+
+	t.Run("flat-root layout Link, repeat Link, and Unlink succeed with SyncTargetDir inside RootDir", func(t *testing.T) {
+		root := filepath.Join(t.TempDir(), "flat-link-proj")
+		mojang := filepath.Join(root, "mock_mojang")
+		if err := os.MkdirAll(mojang, 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		cfg := config.Config{
+			SyncTargetDir: mojang,
+			WorldDirName:  "world",
+			RootDir:       root,
+			SrcDir:        filepath.Join(root, "src"),
+			BuildDir:      filepath.Join(root, "build"),
+			DistDir:       filepath.Join(root, "dist"),
+			WorldDir:      filepath.Join(root, "world"),
+		}
+
+		writeJSON(t, filepath.Join(root, "manifest.json"),
+			makeBPManifest("Flat InRoot", "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1", "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee2", ""))
+
+		if err := build.Run(cfg, build.Options{Only: "all"}); err != nil {
+			t.Fatalf("build.Run failed: %v", err)
+		}
+
+		bpMount := filepath.Join(mojang, "development_behavior_packs", "akhsync-flat-link-proj")
+		t.Cleanup(func() { _ = os.Remove(bpMount) })
+
+		if err := Link(cfg, build.Options{Only: "all"}); err != nil {
+			t.Fatalf("initial flat-root Link failed: %v", err)
+		}
+		if err := Link(cfg, build.Options{Only: "all"}); err != nil {
+			t.Fatalf("repeat flat-root Link failed: %v", err)
+		}
+		if err := Unlink(cfg, build.Options{Only: "all"}); err != nil {
+			t.Fatalf("flat-root Unlink failed: %v", err)
+		}
+		if _, err := os.Lstat(bpMount); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("expected flat-root BP link %q removed, lstat=%v", bpMount, err)
+		}
+	})
+}
