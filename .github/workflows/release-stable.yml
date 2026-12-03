@@ -1,9 +1,12 @@
 name: Release Stable
 
 on:
-    push:
-        branches:
-            - main
+    workflow_dispatch:
+        inputs:
+            version:
+                description: 'Release version (e.g. 1.2.7); if empty, extracted from last merged PR'
+                required: false
+                type: string
 jobs:
     release-stable-setup:
         runs-on: ubuntu-latest
@@ -27,6 +30,7 @@ jobs:
 
             - name: Extract last PR title merged into main
               id: extract-pr-title
+              if: inputs.version == ''
               uses: actions/github-script@v6
               with:
                   result-encoding: string
@@ -59,19 +63,27 @@ jobs:
 
             - name: Extract version from PR title
               id: extract-version
+              env:
+                  PR_TITLE: ${{ steps.extract-pr-title.outputs.result }}
+                  INPUT_VERSION: ${{ inputs.version }}
               run: |
-                  PR_TITLE="${{ steps.extract-pr-title.outputs.result }}"
-
+                  if [ -n "$INPUT_VERSION" ]; then
+                    if [[ "$INPUT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+                      VERSION="$INPUT_VERSION"
+                    else
+                      echo "::error::Invalid version input '$INPUT_VERSION'. Expected semantic version X.Y.Z (e.g. 1.2.7)."
+                      exit 1
+                    fi
                   # PRタイトルからバージョンを抽出 (例: "Release v1.2.3" → "1.2.3")
-                  if [[ "$PR_TITLE" =~ [vV]?([0-9]+\.[0-9]+\.[0-9]+) ]]; then
+                  elif [[ "$PR_TITLE" =~ [vV]?([0-9]+\.[0-9]+\.[0-9]+) ]]; then
                     VERSION="${BASH_REMATCH[1]}"
                   else
                     # バージョンが見つからない場合は次のパッチバージョンを使用
                     LATEST_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "v0.0.0")
-                    VERSION=$(echo $LATEST_TAG | sed 's/v//' | awk -F. '{print $1"."$2"."$3+1}')
+                    VERSION=$(echo "$LATEST_TAG" | sed 's/^v//' | awk -F. '{print $1"."$2"."$3+1}')
                   fi
 
-                  echo "version=$VERSION" >> $GITHUB_OUTPUT
+                  echo "version=$VERSION" >> "$GITHUB_OUTPUT"
                   echo "Detected version: $VERSION"
 
             - name: Create Release tag
@@ -141,16 +153,16 @@ jobs:
                   CURRENT_VERSION=$(node -p "require('./package.json').version")
 
                   # バージョンが既に同じ場合はスキップ
-                  if [ "$CURRENT_VERSION" == "${{ env.VERSION }}" ]; then
-                    echo "Version is already ${{ env.VERSION }}, skipping version update"
+                  if [ "$CURRENT_VERSION" = "$VERSION" ]; then
+                    echo "Version is already $VERSION, skipping version update"
                     exit 0
                   fi
 
-                  npm version ${{ env.VERSION }} --no-git-tag-version 
+                  npm version "$VERSION" --no-git-tag-version
                   git add package.json package-lock.json
-                  git commit -m "Update package.json version to v${{ env.VERSION }}"
+                  git commit -m "Update package.json version to v$VERSION"
                   # 0.0.0の場合はテスト用のためpushしない
-                  if [ "${{ env.VERSION }}" == "0.0.0" ]; then
+                  if [ "$VERSION" = "0.0.0" ]; then
                     echo "Version is 0.0.0, skipping push"
                   else
                     git push
@@ -183,7 +195,7 @@ jobs:
                   NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
               run: |
                   echo "❌ NPM publish failed"
-                  npm deprecate @akhstudio/akhsync@${{ env.VERSION }} "このバージョンは非推奨です。"
+                  npm deprecate "@akhstudio/akhsync@$VERSION" "このバージョンは非推奨です。"
 
     error-handling:
         needs: [release-stable-setup, release-github-release, release-npm-publish]
@@ -204,8 +216,8 @@ jobs:
                   git config --global user.name "github-actions[bot]"
                   git config --global user.email "github-actions[bot]@users.noreply.github.com"
 
-                  git push origin --delete v${{ env.VERSION }}
-                  echo "deleted: v${{ env.VERSION }}"
+                  git push origin --delete "v$VERSION"
+                  echo "deleted: v$VERSION"
 
             - name: Delete draft GitHub Release
               working-directory: .github/actions/delete-draft-release
