@@ -6,10 +6,17 @@
         "$schema": { "type": "string" },
         "syncTargetDir": {
             "type": "string",
+            "minLength": 1,
+            "pattern": "\\S",
             "description": "同期先ディレクトリ。省略時は %AppData%\\Minecraft Bedrock\\Users\\Shared\\games\\com.mojang"
         },
         "worldDirName": {
             "type": "string",
+            "minLength": 1,
+            "pattern": "^[^/\\\\]*\\S[^/\\\\]*$",
+            "not": {
+                "enum": [".", ".."]
+            },
             "description": "ワールドのディレクトリ名",
             "default": "world"
         }
