@@ -5,36 +5,40 @@ import (
 	"akh_file_sync/internal/config"
 	"akh_file_sync/internal/link"
 	"akh_file_sync/internal/ui"
-	"os"
 
 	"github.com/spf13/cobra"
 )
 
-var asyncCmd = &cobra.Command{
-	Use:   "async [directory...]",
-	Short: "Async files between two directories",
-	Args:  cobra.ArbitraryArgs,
-	PreRunE: func(cmd *cobra.Command, args []string) error {
-		return validateOnly(only)
-	},
-	RunE: func(cmd *cobra.Command, args []string) error {
-		cfg, err := config.GetConfig()
-		if err != nil {
-			ui.Error(err.Error())
-			os.Exit(1)
-		}
-		buildOpts := build.Options{Addons: args, Development: developmentFlag, Only: only}
-		if err := link.Unlink(cfg, buildOpts); err != nil {
-			ui.Error(err.Error())
-			os.Exit(1)
-		}
+func newAsyncCmd() *cobra.Command {
+	only := "all"
 
-		ui.Success("successful async")
-		return nil
-	},
-}
+	cmd := &cobra.Command{
+		Use:   "async [directory...]",
+		Short: "Unlink synced addons from the Minecraft development packs directory",
+		Args:  cobra.ArbitraryArgs,
+		PreRunE: func(cmd *cobra.Command, args []string) error {
+			return validateOnly(only)
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, err := config.GetConfig()
+			if err != nil {
+				return err
+			}
 
-func init() {
-	rootCmd.AddCommand(asyncCmd)
-	asyncCmd.Flags().StringVarP(&only, "only", "o", only, "Async only addon type (behavior , resource, all)")
+			buildOpts := build.Options{
+				Addons: args,
+				Only:   only,
+			}
+			if err := link.Unlink(cfg, buildOpts); err != nil {
+				return err
+			}
+
+			ui.Success("successful async")
+			return nil
+		},
+	}
+
+	cmd.Flags().StringVarP(&only, "only", "o", only, "Unlink only addon type (behavior, resource, all)")
+
+	return cmd
 }

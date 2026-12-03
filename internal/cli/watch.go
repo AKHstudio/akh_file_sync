@@ -2,7 +2,6 @@ package cli
 
 import (
 	"akh_file_sync/internal/config"
-	"akh_file_sync/internal/ui"
 	"akh_file_sync/internal/watch"
 	"context"
 	"os"
@@ -12,39 +11,41 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var watchCmd = &cobra.Command{
-	Use:   "watch [directory...]",
-	Short: "Watch for changes and automatically build and sync packs",
-	Args:  cobra.ArbitraryArgs,
-	PreRunE: func(cmd *cobra.Command, args []string) error {
-		return validateOnly(only)
-	},
-	RunE: func(cmd *cobra.Command, args []string) error {
-		cfg, err := config.GetConfig()
-		if err != nil {
-			ui.Error(err.Error())
-			os.Exit(1)
-		}
+func newWatchCmd() *cobra.Command {
+	var developmentFlag bool
+	only := "all"
 
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-		defer stop()
+	cmd := &cobra.Command{
+		Use:   "watch [directory...]",
+		Short: "Watch for changes and automatically build and sync packs",
+		Args:  cobra.ArbitraryArgs,
+		PreRunE: func(cmd *cobra.Command, args []string) error {
+			return validateOnly(only)
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, err := config.GetConfig()
+			if err != nil {
+				return err
+			}
 
-		watchOpts := watch.Options{
-			Addons:      args,
-			Development: developmentFlag,
-			Only:        only,
-		}
-		if err := watch.Run(ctx, cfg, watchOpts); err != nil {
-			ui.Error(err.Error())
-			os.Exit(1)
-		}
+			parentCtx := cmd.Context()
+			if parentCtx == nil {
+				parentCtx = context.Background()
+			}
+			ctx, stop := signal.NotifyContext(parentCtx, os.Interrupt, syscall.SIGTERM)
+			defer stop()
 
-		return nil
-	},
-}
+			watchOpts := watch.Options{
+				Addons:      args,
+				Development: developmentFlag,
+				Only:        only,
+			}
+			return watch.Run(ctx, cfg, watchOpts)
+		},
+	}
 
-func init() {
-	rootCmd.AddCommand(watchCmd)
-	watchCmd.Flags().BoolVarP(&developmentFlag, "development", "d", false, "Build the project in development mode")
-	watchCmd.Flags().StringVarP(&only, "only", "o", only, "Watch only addon type (behavior , resource, all)")
+	cmd.Flags().BoolVarP(&developmentFlag, "development", "d", false, "Build the project in development mode")
+	cmd.Flags().StringVarP(&only, "only", "o", only, "Watch only addon type (behavior, resource, all)")
+
+	return cmd
 }
