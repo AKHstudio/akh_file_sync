@@ -104,12 +104,8 @@ func SearchAddonsWithOptions(rootPath string, opts SearchOptions) ([]Addon, erro
 		return nil, fmt.Errorf("%q is not a directory", rootPath)
 	}
 
-	visited := make(map[string]bool)
-	if realRoot, evalErr := filepath.EvalSymlinks(absRoot); evalErr == nil {
-		visited[canonicalVisitKey(realRoot)] = true
-	} else {
-		visited[canonicalVisitKey(absRoot)] = true
-	}
+	visited := newDirVisitSet()
+	visited.hasOrAdd(absRoot, info)
 
 	ignore := newDirIgnoreMatcher(opts.IgnoreDirs)
 	var pendingLinks []string
@@ -122,18 +118,20 @@ func SearchAddonsWithOptions(rootPath string, opts SearchOptions) ([]Addon, erro
 	// canonical real pack paths always take precedence over aliases.
 	for i := 0; i < len(pendingLinks); i++ {
 		linkPath := pendingLinks[i]
+		targetInfo, statErr := os.Stat(linkPath)
+		if statErr != nil || !targetInfo.IsDir() {
+			continue
+		}
 		realPath, evalErr := filepath.EvalSymlinks(linkPath)
 		if evalErr != nil {
+			realPath = linkPath
+		}
+		if ignore.matchesTarget(realPath, targetInfo) {
 			continue
 		}
-		if ignore.matchesAbs(realPath) {
+		if visited.hasOrAdd(realPath, targetInfo) {
 			continue
 		}
-		visitKey := canonicalVisitKey(realPath)
-		if visited[visitKey] {
-			continue
-		}
-		visited[visitKey] = true
 
 		subFound, subErr := scanAddonEntries(absRoot, linkPath, visited, ignore, &pendingLinks)
 		if subErr != nil {
@@ -149,10 +147,41 @@ func SearchAddonsWithOptions(rootPath string, opts SearchOptions) ([]Addon, erro
 	return groupAddonEntries(entries, absRoot)
 }
 
+type dirVisitSet struct {
+	infos []fs.FileInfo
+	keys  map[string]bool
+}
+
+func newDirVisitSet() *dirVisitSet {
+	return &dirVisitSet{keys: make(map[string]bool)}
+}
+
+// hasOrAdd reports whether a directory has already been visited (using os.SameFile
+// when statInfo is available so Windows NTFS junctions, symlinks, and 8.3 short paths
+// all resolve to the same directory identity) and records it if not.
+func (v *dirVisitSet) hasOrAdd(path string, statInfo fs.FileInfo) bool {
+	if statInfo != nil {
+		for _, prev := range v.infos {
+			if os.SameFile(prev, statInfo) {
+				return true
+			}
+		}
+		v.infos = append(v.infos, statInfo)
+		return false
+	}
+	key := canonicalVisitKey(path)
+	if v.keys[key] {
+		return true
+	}
+	v.keys[key] = true
+	return false
+}
+
 type dirIgnoreMatcher struct {
 	names    map[string]struct{}
 	relPaths map[string]struct{}
 	absPaths map[string]struct{}
+	absInfos []fs.FileInfo
 }
 
 func newDirIgnoreMatcher(dirs []string) dirIgnoreMatcher {
@@ -170,6 +199,9 @@ func newDirIgnoreMatcher(dirs []string) dirIgnoreMatcher {
 			m.absPaths[canonicalVisitKey(cleaned)] = struct{}{}
 			if resolved, err := filepath.EvalSymlinks(cleaned); err == nil {
 				m.absPaths[canonicalVisitKey(resolved)] = struct{}{}
+			}
+			if fi, err := os.Stat(cleaned); err == nil {
+				m.absInfos = append(m.absInfos, fi)
 			}
 			continue
 		}
@@ -208,6 +240,20 @@ func (m dirIgnoreMatcher) matches(absRoot, subPath, name string) bool {
 		}
 	}
 	return m.matchesAbs(subPath)
+}
+
+func (m dirIgnoreMatcher) matchesTarget(path string, targetInfo fs.FileInfo) bool {
+	if m.matchesAbs(path) {
+		return true
+	}
+	if targetInfo != nil {
+		for _, prev := range m.absInfos {
+			if os.SameFile(prev, targetInfo) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (m dirIgnoreMatcher) matchesAbs(path string) bool {
@@ -252,7 +298,7 @@ func isBedrockWorldDir(dir string, entries []fs.DirEntry) bool {
 	return false
 }
 
-func scanAddonEntries(absRoot, currentDir string, visited map[string]bool, ignore dirIgnoreMatcher, pendingLinks *[]string) ([]AddonEntry, error) {
+func scanAddonEntries(absRoot, currentDir string, visited *dirVisitSet, ignore dirIgnoreMatcher, pendingLinks *[]string) ([]AddonEntry, error) {
 	dirEntries, err := os.ReadDir(currentDir)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read directory %q: %w", currentDir, err)
@@ -325,6 +371,16 @@ func scanAddonEntries(absRoot, currentDir string, visited map[string]bool, ignor
 			continue
 		}
 
+		targetInfo, statErr := os.Stat(subPath)
+		if statErr != nil {
+			if errors.Is(statErr, fs.ErrNotExist) {
+				continue
+			}
+			targetInfo = nil
+		} else if !targetInfo.IsDir() {
+			continue
+		}
+
 		realPath, evalErr := filepath.EvalSymlinks(subPath)
 		if evalErr != nil {
 			if errors.Is(evalErr, fs.ErrNotExist) {
@@ -332,15 +388,13 @@ func scanAddonEntries(absRoot, currentDir string, visited map[string]bool, ignor
 			}
 			realPath = subPath
 		}
-		if ignore.matchesAbs(realPath) {
+		if ignore.matchesTarget(realPath, targetInfo) {
 			continue
 		}
 
-		visitKey := canonicalVisitKey(realPath)
-		if visited[visitKey] {
+		if visited.hasOrAdd(realPath, targetInfo) {
 			continue
 		}
-		visited[visitKey] = true
 
 		subFound, subErr := scanAddonEntries(absRoot, subPath, visited, ignore, pendingLinks)
 		if subErr != nil {
