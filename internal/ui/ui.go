@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/fatih/color"
@@ -14,25 +15,25 @@ import (
 )
 
 var (
-	debugMode    bool
-	logger       *slog.Logger
+	logger       atomic.Pointer[slog.Logger]
 	successColor = color.New(color.FgGreen)
 	infoColor    = color.New(color.FgBlue)
 	warnColor    = color.New(color.FgYellow)
 	errorColor   = color.New(color.FgRed)
-	argsColor    = color.New(color.Faint)
 	faintColor   = color.New(color.Faint)
 )
 
 func Init(debug bool) {
-	debugMode = debug
-	if debug {
-		h := tint.NewTextHandler(colorable.NewColorable(os.Stderr), &tint.Options{
-			Level:      slog.LevelDebug,
-			TimeFormat: "15:04:05.000",
-		})
-		logger = slog.New(h)
+	if !debug {
+		logger.Store(nil)
+		return
 	}
+	h := tint.NewTextHandler(colorable.NewColorable(os.Stderr), &tint.Options{
+		Level:      slog.LevelDebug,
+		TimeFormat: "15:04:05.000",
+		NoColor:    color.NoColor || os.Getenv("NO_COLOR") != "",
+	})
+	logger.Store(slog.New(h))
 }
 
 func printLine(w io.Writer, c *color.Color, icon, msg string, args []any) {
@@ -44,8 +45,8 @@ func printLine(w io.Writer, c *color.Color, icon, msg string, args []any) {
 }
 
 func Success(msg string, args ...any) {
-	if debugMode {
-		logger.Info(msg, args...)
+	if l := logger.Load(); l != nil {
+		l.Info(msg, args...)
 		return
 	}
 
@@ -53,8 +54,8 @@ func Success(msg string, args ...any) {
 }
 
 func Info(msg string, args ...any) {
-	if debugMode {
-		logger.Info(msg, args...)
+	if l := logger.Load(); l != nil {
+		l.Info(msg, args...)
 		return
 	}
 
@@ -62,8 +63,8 @@ func Info(msg string, args ...any) {
 }
 
 func Warn(msg string, args ...any) {
-	if debugMode {
-		logger.Warn(msg, args...)
+	if l := logger.Load(); l != nil {
+		l.Warn(msg, args...)
 		return
 	}
 
@@ -71,8 +72,8 @@ func Warn(msg string, args ...any) {
 }
 
 func Error(msg string, args ...any) {
-	if debugMode {
-		logger.Error(msg, args...)
+	if l := logger.Load(); l != nil {
+		l.Error(msg, args...)
 		return
 	}
 
@@ -80,9 +81,8 @@ func Error(msg string, args ...any) {
 }
 
 func Debug(msg string, args ...any) {
-	if debugMode {
-		logger.Debug(msg, args...)
-		return
+	if l := logger.Load(); l != nil {
+		l.Debug(msg, args...)
 	}
 }
 
@@ -91,7 +91,11 @@ func argsFormat(args []any) string {
 	r := slog.NewRecord(time.Time{}, slog.LevelInfo, "", 0)
 	r.Add(args...)
 	r.Attrs(func(a slog.Attr) bool {
-		formatted = append(formatted, fmt.Sprintf("%s=%s ", a.Key, a.Value.String()))
+		a.Value = a.Value.Resolve()
+		if a.Equal(slog.Attr{}) {
+			return true
+		}
+		formatted = append(formatted, fmt.Sprintf("%s=%s", a.Key, a.Value.String()))
 		return true
 	})
 
