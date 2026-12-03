@@ -59,7 +59,20 @@ func TestCompile_SyntaxErr(t *testing.T) {
 	}
 }
 
-func TestCompile_NotExistTsconfig(t *testing.T) {
+func TestCompile_WithoutTsconfigSucceeds(t *testing.T) {
+	dir := t.TempDir()
+
+	writeFile(t, filepath.Join(dir, "main.js"), `export const greeting = "hello"; console.log(greeting);`)
+
+	messages, err := compile(filepath.Join(dir, "main.js"), filepath.Join(dir, "out.js"), "", false)
+	if err != nil {
+		t.Fatalf("compile without tsconfig failed: %v (messages=%+v)", err, messages)
+	}
+
+	assertExists(t, filepath.Join(dir, "out.js"))
+}
+
+func TestCompile_ExplicitMissingTsconfigFails(t *testing.T) {
 	dir := t.TempDir()
 
 	writeFile(t, filepath.Join(dir, "main.ts"), "const x: number = 0; console.log(x)")
@@ -97,5 +110,44 @@ func TestCompile_External(t *testing.T) {
 	}
 	if !strings.Contains(string(file), "@minecraft/server") {
 		t.Fatal("not contains external module, want @minecraft/server")
+	}
+}
+
+func TestCompile_TsconfigPathsAlias(t *testing.T) {
+	dir := t.TempDir()
+
+	writeFile(t, filepath.Join(dir, "tsconfig.json"), `{
+		"compilerOptions": {
+			"baseUrl": "./",
+			"paths": {
+				"@/*": ["scripts/*"],
+				"@minecraft/math": ["vendor/math/index.ts"]
+			}
+		}
+	}`)
+	writeFile(t, filepath.Join(dir, "vendor", "math", "index.ts"), `export function add(a: number, b: number): number { return a + b; }`)
+	writeFile(t, filepath.Join(dir, "scripts", "util.ts"), `export const label = "ALIAS_OK";`)
+	writeFile(t, filepath.Join(dir, "scripts", "main.ts"), `
+		import { label } from "@/util";
+		import { add } from "@minecraft/math";
+		console.log(label, add(2, 3));
+	`)
+
+	outFile := filepath.Join(dir, "out", "main.js")
+	messages, err := compile(filepath.Join(dir, "scripts", "main.ts"), outFile, filepath.Join(dir, "tsconfig.json"), true)
+	if err != nil {
+		t.Fatalf("compile with tsconfig paths failed: %v (messages=%+v)", err, messages)
+	}
+
+	data, err := os.ReadFile(outFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := string(data)
+	if !strings.Contains(out, "ALIAS_OK") {
+		t.Errorf("bundled output missing @/util code: %s", out)
+	}
+	if !strings.Contains(out, "function add") {
+		t.Errorf("bundled output missing @minecraft/math aliased code: %s", out)
 	}
 }

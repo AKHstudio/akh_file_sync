@@ -36,7 +36,7 @@ func compile(entry string, outfile string, tsconfig string, dev bool) ([]Message
 		Sourcemap:         sourceMap,
 		SourcesContent:    esbuild.SourcesContentExclude,
 		Platform:          esbuild.PlatformNode,
-		Target:            esbuild.ES2025,
+		Target:            esbuild.ES2022,
 		Format:            esbuild.FormatESModule,
 		Write:             true,
 		External: []string{
@@ -49,7 +49,9 @@ func compile(entry string, outfile string, tsconfig string, dev bool) ([]Message
 			"@minecraft/server-editor",
 			"@minecraft/debug-utilities",
 		},
-		Tsconfig: tsconfig,
+	}
+	if tsconfig != "" {
+		option.Tsconfig = tsconfig
 	}
 
 	result := esbuild.Build(option)
@@ -68,7 +70,7 @@ func compile(entry string, outfile string, tsconfig string, dev bool) ([]Message
 		case la == nil && lb == nil:
 			return 0
 		case la == nil:
-			return -1 // 位置のないメッセージは先頭に（esbuild 本体と同じ扱い）
+			return -1 // Messages without a location come first (matching esbuild).
 		case lb == nil:
 			return 1
 		}
