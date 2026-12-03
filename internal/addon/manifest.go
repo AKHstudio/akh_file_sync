@@ -200,6 +200,15 @@ func (m Manifest) Validate() error {
 	return nil
 }
 
+func isScriptModuleType(modType string) bool {
+	switch strings.ToLower(strings.TrimSpace(modType)) {
+	case "script", "javascript":
+		return true
+	default:
+		return false
+	}
+}
+
 // ScriptEntry extracts and validates the relative entry path of the pack's
 // script module. It returns ("", false, nil) if no script module exists,
 // (cleanSlashPath, true, nil) if a single valid script module exists, or
@@ -208,7 +217,7 @@ func (m Manifest) Validate() error {
 func (m Manifest) ScriptEntry() (string, bool, error) {
 	var scriptMod *Module
 	for i := range m.Modules {
-		if strings.EqualFold(strings.TrimSpace(m.Modules[i].Type), "script") {
+		if isScriptModuleType(m.Modules[i].Type) {
 			if scriptMod != nil {
 				return "", true, fmt.Errorf("%w: multiple script modules", ErrInvalidScriptEntry)
 			}
@@ -295,7 +304,7 @@ type Dependency struct {
 	UUID       string  `json:"uuid,omitempty"`
 	Name       string  `json:"name,omitempty"`
 	ModuleName string  `json:"module_name,omitempty"`
-	Version    Version `json:"version"`
+	Version    Version `json:"version,omitzero"`
 }
 
 // Version represents a Minecraft Bedrock version value, supporting both string
@@ -327,7 +336,8 @@ func (v *Version) UnmarshalJSON(b []byte) error {
 		if err := json.Unmarshal(trimmed, &s); err != nil {
 			return fmt.Errorf("invalid version string: %w", err)
 		}
-		if strings.TrimSpace(s) == "" {
+		s = strings.TrimSpace(s)
+		if s == "" {
 			return fmt.Errorf("version string must not be empty")
 		}
 		*v = Version{str: s}

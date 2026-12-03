@@ -220,11 +220,6 @@ func TestChaos_HostileJSONCAndUnicode(t *testing.T) {
 }   	
 // EOF comment with no trailing newline`, hugeUnicode)
 
-		// Notice line 2 had "/* multi-line \n /* pseudo-nested */" which closes the comment,
-		// so close the outer comment properly before `{`:
-		rawJSONC = strings.Replace(rawJSONC, "   /**/ /***/", "   /**/ /***/", 1)
-		// Wait: the comment `/* multi-line\n   /* pseudo-nested */` ALREADY closed at `*/`,
-		// followed by `/**/` and `/***/` which are valid empty/star block comments!
 		withBOM := append(append([]byte(nil), utf8BOM...), []byte(rawJSONC)...)
 		p := writeRawManifest(t, t.TempDir(), "manifest.json", withBOM)
 
@@ -1253,6 +1248,15 @@ func TestChaos_HostileLayoutsAndFilesystems(t *testing.T) {
 		}
 		if len(addons) != 2 {
 			t.Fatalf("len(addons) = %d, want 2 (real BP + external linked RP); got %+v", len(addons), addons)
+		}
+		// Sorted by ToSlash(RelPath): "linked-external-rp" < "real-addon/bp".
+		// Crucially, "alias_to_pack" (alphabetically before "real-addon") must NOT steal
+		// the canonical PackPath/ID of "real-addon/bp".
+		if addons[0].ID != "linked-external-rp" || len(addons[0].Resource) != 1 || addons[0].Resource[0].PackPath != extLinkPath {
+			t.Errorf("addons[0] = {ID:%q Resource:%+v}, want ID=linked-external-rp PackPath=%q", addons[0].ID, addons[0].Resource, extLinkPath)
+		}
+		if addons[1].ID != "real-addon" || len(addons[1].Behavior) != 1 || addons[1].Behavior[0].PackPath != realPackDir {
+			t.Errorf("addons[1] = {ID:%q Behavior:%+v}, want ID=real-addon PackPath=%q", addons[1].ID, addons[1].Behavior, realPackDir)
 		}
 	})
 }

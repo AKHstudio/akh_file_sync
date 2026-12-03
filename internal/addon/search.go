@@ -77,6 +77,12 @@ func ShouldIgnorePackFile(name string) bool {
 // validates their manifests, and groups packs into Addons strictly by their undirected UUID
 // dependency graph.
 func SearchAddons(rootPath string) ([]Addon, error) {
+	return SearchAddonsWithOptions(rootPath, SearchOptions{})
+}
+
+// SearchAddonsWithOptions recursively scans rootPath for Minecraft Bedrock behavior and
+// resource packs with additional discovery options (such as custom ignored directories).
+func SearchAddonsWithOptions(rootPath string, opts SearchOptions) ([]Addon, error) {
 	if strings.TrimSpace(rootPath) == "" {
 		return nil, fmt.Errorf("missing path %q: %w", rootPath, fs.ErrNotExist)
 	}
@@ -105,15 +111,111 @@ func SearchAddons(rootPath string) ([]Addon, error) {
 		visited[canonicalVisitKey(absRoot)] = true
 	}
 
-	entries, err := scanAddonEntries(absRoot, absRoot, visited)
+	ignore := newDirIgnoreMatcher(opts.IgnoreDirs)
+	var pendingLinks []string
+	entries, err := scanAddonEntries(absRoot, absRoot, visited, ignore, &pendingLinks)
 	if err != nil {
 		return nil, err
 	}
+
+	// Process symlinks and junctions only after real directories have been walked so
+	// canonical real pack paths always take precedence over aliases.
+	for i := 0; i < len(pendingLinks); i++ {
+		linkPath := pendingLinks[i]
+		realPath, evalErr := filepath.EvalSymlinks(linkPath)
+		if evalErr != nil {
+			continue
+		}
+		if ignore.matchesAbs(realPath) {
+			continue
+		}
+		visitKey := canonicalVisitKey(realPath)
+		if visited[visitKey] {
+			continue
+		}
+		visited[visitKey] = true
+
+		subFound, subErr := scanAddonEntries(absRoot, linkPath, visited, ignore, &pendingLinks)
+		if subErr != nil {
+			return nil, subErr
+		}
+		entries = append(entries, subFound...)
+	}
+
 	if len(entries) == 0 {
 		return nil, fmt.Errorf("%w in %q", ErrNoAddonsFound, absRoot)
 	}
 
 	return groupAddonEntries(entries, absRoot)
+}
+
+type dirIgnoreMatcher struct {
+	names    map[string]struct{}
+	relPaths map[string]struct{}
+	absPaths map[string]struct{}
+}
+
+func newDirIgnoreMatcher(dirs []string) dirIgnoreMatcher {
+	var m dirIgnoreMatcher
+	for _, raw := range dirs {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" || trimmed == "." || trimmed == ".." {
+			continue
+		}
+		if filepath.IsAbs(trimmed) {
+			if m.absPaths == nil {
+				m.absPaths = make(map[string]struct{})
+			}
+			cleaned := filepath.Clean(trimmed)
+			m.absPaths[canonicalVisitKey(cleaned)] = struct{}{}
+			if resolved, err := filepath.EvalSymlinks(cleaned); err == nil {
+				m.absPaths[canonicalVisitKey(resolved)] = struct{}{}
+			}
+			continue
+		}
+		normalized := strings.Trim(strings.ReplaceAll(trimmed, `\`, "/"), "/")
+		if normalized == "" || normalized == "." || normalized == ".." {
+			continue
+		}
+		if strings.Contains(normalized, "/") {
+			if m.relPaths == nil {
+				m.relPaths = make(map[string]struct{})
+			}
+			cleaned := filepath.ToSlash(filepath.Clean(filepath.FromSlash(normalized)))
+			m.relPaths[strings.ToLower(cleaned)] = struct{}{}
+		} else {
+			if m.names == nil {
+				m.names = make(map[string]struct{})
+			}
+			m.names[strings.ToLower(normalized)] = struct{}{}
+		}
+	}
+	return m
+}
+
+func (m dirIgnoreMatcher) matches(absRoot, subPath, name string) bool {
+	if len(m.names) > 0 {
+		if _, ok := m.names[strings.ToLower(name)]; ok {
+			return true
+		}
+	}
+	if len(m.relPaths) > 0 {
+		if rel, err := filepath.Rel(absRoot, subPath); err == nil {
+			key := strings.ToLower(filepath.ToSlash(filepath.Clean(rel)))
+			if _, ok := m.relPaths[key]; ok {
+				return true
+			}
+		}
+	}
+	return m.matchesAbs(subPath)
+}
+
+func (m dirIgnoreMatcher) matchesAbs(path string) bool {
+	if len(m.absPaths) == 0 {
+		return false
+	}
+	_, ok := m.absPaths[canonicalVisitKey(path)]
+	return ok
 }
 
 func canonicalVisitKey(path string) string {
@@ -124,14 +226,44 @@ func canonicalVisitKey(path string) string {
 	return cleaned
 }
 
-func scanAddonEntries(absRoot, currentDir string, visited map[string]bool) ([]AddonEntry, error) {
+// isBedrockWorldDir reports whether dir looks like a Minecraft Bedrock world save
+// directory (contains both a level.dat file and a db/ directory).
+func isBedrockWorldDir(dir string, entries []fs.DirEntry) bool {
+	var hasLevelDat, hasDBDir bool
+	for _, e := range entries {
+		name := e.Name()
+		if !hasLevelDat && strings.EqualFold(name, "level.dat") {
+			if fi, err := os.Stat(filepath.Join(dir, name)); err == nil && fi.Mode().IsRegular() {
+				hasLevelDat = true
+			}
+		} else if !hasDBDir && strings.EqualFold(name, "db") {
+			if e.IsDir() {
+				hasDBDir = true
+			} else if e.Type()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
+				if fi, err := os.Stat(filepath.Join(dir, name)); err == nil && fi.IsDir() {
+					hasDBDir = true
+				}
+			}
+		}
+		if hasLevelDat && hasDBDir {
+			return true
+		}
+	}
+	return false
+}
+
+func scanAddonEntries(absRoot, currentDir string, visited map[string]bool, ignore dirIgnoreMatcher, pendingLinks *[]string) ([]AddonEntry, error) {
 	dirEntries, err := os.ReadDir(currentDir)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read directory %q: %w", currentDir, err)
 	}
 
 	// Look for manifest.json (case-insensitive, preferring exact match if multiple exist on case-sensitive FS).
-	manifestPath := findManifestFile(currentDir, dirEntries)
+	manifestPath, err := findManifestFile(currentDir, dirEntries)
+	if err != nil {
+		return nil, err
+	}
+	hasSkippedManifest := false
 	if manifestPath != "" {
 		manifest, loadErr := LoadManifest(manifestPath)
 		if loadErr != nil {
@@ -159,7 +291,14 @@ func scanAddonEntries(absRoot, currentDir string, visited map[string]bool) ([]Ad
 			}
 			// Supported non-BP/RP pack types (e.g., world_template) are skipped as packs,
 			// but subdirectories are still searched because world templates can contain BP/RP packs.
+			hasSkippedManifest = true
 		}
+	}
+
+	// Skip Bedrock world save directories (level.dat + db/ without a world_template manifest)
+	// so installed packs inside world/behavior_packs or world/resource_packs are not treated as source addons.
+	if !hasSkippedManifest && currentDir != absRoot && isBedrockWorldDir(currentDir, dirEntries) {
+		return nil, nil
 	}
 
 	var found []AddonEntry
@@ -169,25 +308,32 @@ func scanAddonEntries(absRoot, currentDir string, visited map[string]bool) ([]Ad
 		}
 
 		subPath := filepath.Join(currentDir, e.Name())
-		isDir := e.IsDir()
+		if ignore.matches(absRoot, subPath, e.Name()) {
+			continue
+		}
+
 		isLink := e.Type()&(fs.ModeSymlink|fs.ModeIrregular) != 0
-		if !isDir && isLink {
+		if isLink {
 			fi, statErr := os.Stat(subPath)
 			if statErr != nil || !fi.IsDir() {
 				continue
 			}
-			isDir = true
+			*pendingLinks = append(*pendingLinks, subPath)
+			continue
 		}
-		if !isDir {
+		if !e.IsDir() {
 			continue
 		}
 
 		realPath, evalErr := filepath.EvalSymlinks(subPath)
 		if evalErr != nil {
-			if isLink || errors.Is(evalErr, fs.ErrNotExist) {
+			if errors.Is(evalErr, fs.ErrNotExist) {
 				continue
 			}
 			realPath = subPath
+		}
+		if ignore.matchesAbs(realPath) {
+			continue
 		}
 
 		visitKey := canonicalVisitKey(realPath)
@@ -196,7 +342,7 @@ func scanAddonEntries(absRoot, currentDir string, visited map[string]bool) ([]Ad
 		}
 		visited[visitKey] = true
 
-		subFound, subErr := scanAddonEntries(absRoot, subPath, visited)
+		subFound, subErr := scanAddonEntries(absRoot, subPath, visited, ignore, pendingLinks)
 		if subErr != nil {
 			return nil, subErr
 		}
@@ -206,7 +352,7 @@ func scanAddonEntries(absRoot, currentDir string, visited map[string]bool) ([]Ad
 	return found, nil
 }
 
-func findManifestFile(dir string, entries []fs.DirEntry) string {
+func findManifestFile(dir string, entries []fs.DirEntry) (string, error) {
 	var fallback string
 	for _, e := range entries {
 		if !strings.EqualFold(e.Name(), ADDON_BASE_FILE_NAME) {
@@ -214,17 +360,23 @@ func findManifestFile(dir string, entries []fs.DirEntry) string {
 		}
 		candidate := filepath.Join(dir, e.Name())
 		fi, err := os.Stat(candidate)
-		if err != nil || !fi.Mode().IsRegular() {
+		if err != nil {
+			return "", fmt.Errorf("failed to stat manifest file %q: %w", candidate, err)
+		}
+		if fi.IsDir() {
 			continue
 		}
+		if !fi.Mode().IsRegular() {
+			return "", fmt.Errorf("manifest path %q is not a regular file", candidate)
+		}
 		if e.Name() == ADDON_BASE_FILE_NAME {
-			return candidate
+			return candidate, nil
 		}
 		if fallback == "" {
 			fallback = candidate
 		}
 	}
-	return fallback
+	return fallback, nil
 }
 
 // isNonMinecraftJSON reports whether manifestPath contains a non-empty JSON object
@@ -257,7 +409,7 @@ func classifyPackType(manifest Manifest, manifestPath string) (packType PackType
 	var hasBehavior, hasResource, hasSkipped bool
 	for _, m := range manifest.Modules {
 		switch strings.ToLower(strings.TrimSpace(m.Type)) {
-		case "data", "script":
+		case "data", "script", "javascript", "client_data":
 			hasBehavior = true
 		case "resources":
 			hasResource = true
@@ -278,7 +430,7 @@ func classifyPackType(manifest Manifest, manifestPath string) (packType PackType
 	if hasSkipped {
 		return "", true, nil
 	}
-	return "", false, fmt.Errorf("missing recognized pack module type in %q: requires 'data', 'script', or 'resources'", manifestPath)
+	return "", false, fmt.Errorf("missing recognized pack module type in %q: requires 'data', 'script', 'javascript', 'client_data', or 'resources'", manifestPath)
 }
 
 func groupAddonEntries(entries []AddonEntry, absRoot string) ([]Addon, error) {
@@ -379,10 +531,10 @@ func groupAddonEntries(entries []AddonEntry, absRoot string) ([]Addon, error) {
 		}
 
 		sort.Slice(a.Behavior, func(i, j int) bool {
-			return a.Behavior[i].PackPath < a.Behavior[j].PackPath
+			return filepath.ToSlash(a.Behavior[i].RelPath) < filepath.ToSlash(a.Behavior[j].RelPath)
 		})
 		sort.Slice(a.Resource, func(i, j int) bool {
-			return a.Resource[i].PackPath < a.Resource[j].PackPath
+			return filepath.ToSlash(a.Resource[i].RelPath) < filepath.ToSlash(a.Resource[j].RelPath)
 		})
 
 		if len(a.Behavior) > 0 {
@@ -397,7 +549,7 @@ func groupAddonEntries(entries []AddonEntry, absRoot string) ([]Addon, error) {
 	}
 
 	sort.Slice(addons, func(i, j int) bool {
-		return firstPackPath(addons[i]) < firstPackPath(addons[j])
+		return firstRelPath(addons[i]) < firstRelPath(addons[j])
 	})
 
 	usedIDs := make(map[string]struct{}, len(addons))
@@ -413,12 +565,12 @@ func normalizeUUID(u string) string {
 	return strings.ToLower(strings.TrimSpace(u))
 }
 
-func firstPackPath(a Addon) string {
+func firstRelPath(a Addon) string {
 	if len(a.Behavior) > 0 {
-		return a.Behavior[0].PackPath
+		return filepath.ToSlash(a.Behavior[0].RelPath)
 	}
 	if len(a.Resource) > 0 {
-		return a.Resource[0].PackPath
+		return filepath.ToSlash(a.Resource[0].RelPath)
 	}
 	return ""
 }
@@ -544,23 +696,24 @@ func sharedNonGenericDir(relPaths []string) string {
 	return ""
 }
 
+const maxAddonIDBytes = 128
+
 func deriveFromRootDir(absRoot string) string {
-	cleaned := filepath.Clean(absRoot)
-	base := filepath.Base(cleaned)
-	if !isUsableDirBase(base) {
-		return ""
-	}
-	if !isGenericPackDirName(base) {
-		return sanitizeAddonID(base)
-	}
-	parentDir := filepath.Dir(cleaned)
-	if parentDir != cleaned {
-		parentBase := filepath.Base(parentDir)
-		if isUsableDirBase(parentBase) && !isGenericPackDirName(parentBase) {
-			return sanitizeAddonID(parentBase)
+	cur := filepath.Clean(absRoot)
+	for {
+		base := filepath.Base(cur)
+		if !isUsableDirBase(base) {
+			return ""
 		}
+		if !isGenericPackDirName(base) {
+			return sanitizeAddonID(base)
+		}
+		parentDir := filepath.Dir(cur)
+		if parentDir == cur {
+			return ""
+		}
+		cur = parentDir
 	}
-	return ""
 }
 
 func isUsableDirBase(base string) bool {
@@ -569,7 +722,8 @@ func isUsableDirBase(base string) bool {
 
 // sanitizeAddonID strips Minecraft formatting codes (§x), replaces whitespace, symbols,
 // control characters, and Windows-illegal filename characters with '-', collapses repeated
-// hyphens, trims leading/trailing dots and hyphens, and rejects Windows reserved device names.
+// hyphens, trims leading/trailing dots and hyphens, caps UTF-8 byte length to
+// maxAddonIDBytes on a rune boundary, and rejects Windows reserved device names.
 func sanitizeAddonID(raw string) string {
 	stripped := stripFormattingCodes(raw)
 
@@ -597,10 +751,28 @@ func sanitizeAddonID(raw string) string {
 	}
 
 	result := strings.Trim(b.String(), ".-")
+	if len(result) > maxAddonIDBytes {
+		result = truncateUTF8Bytes(result, maxAddonIDBytes)
+		result = strings.Trim(result, ".-")
+	}
 	if result == "" || isWindowsReservedName(result) {
 		return ""
 	}
 	return result
+}
+
+func truncateUTF8Bytes(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	lastValid := 0
+	for i := range s {
+		if i > maxBytes {
+			break
+		}
+		lastValid = i
+	}
+	return s[:lastValid]
 }
 
 func stripFormattingCodes(s string) string {

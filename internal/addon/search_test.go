@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 type testPackSpec struct {
@@ -963,5 +964,277 @@ func TestSearchAddons_SymlinkCycleProtection(t *testing.T) {
 	}
 	if len(addons) != 1 || addons[0].ID != "real" {
 		t.Fatalf("got addons=%+v, want single addon real", addons)
+	}
+}
+
+func TestSearchAddons_IgnoresBedrockWorldDir(t *testing.T) {
+	root := t.TempDir()
+
+	// Real source addon
+	writeTestPack(t, root, testPackSpec{
+		relDir:  "src/my-addon/behavior_packs",
+		name:    "My Addon BP",
+		uuid:    "11111111-1111-1111-1111-111111111111",
+		modules: bpModules("11111111-aaaa-1111-1111-111111111111"),
+	})
+
+	// Bedrock world directory containing level.dat, db/, and a duplicate installed pack
+	worldDir := filepath.Join(root, "world")
+	if err := os.MkdirAll(filepath.Join(worldDir, "db"), 0o755); err != nil {
+		t.Fatalf("mkdir world/db: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(worldDir, "level.dat"), []byte("dummy"), 0o644); err != nil {
+		t.Fatalf("write level.dat: %v", err)
+	}
+	writeTestPack(t, root, testPackSpec{
+		relDir:  "world/behavior_packs/installed-copy",
+		name:    "Installed Copy",
+		uuid:    "11111111-1111-1111-1111-111111111111", // would trigger ErrDuplicateUUID if scanned
+		modules: bpModules("11111111-aaaa-1111-1111-111111111111"),
+	})
+
+	// world_template WITH level.dat + db/ MUST still have its nested BP/RP scanned
+	wtDir := writeTestPack(t, root, testPackSpec{
+		relDir: "templates/island",
+		name:   "Island Template",
+		uuid:   "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+		modules: []map[string]any{
+			{"type": "world_template", "uuid": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", "version": []int{1, 0, 0}},
+		},
+	})
+	if err := os.MkdirAll(filepath.Join(wtDir, "db"), 0o755); err != nil {
+		t.Fatalf("mkdir template/db: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(wtDir, "level.dat"), []byte("dummy"), 0o644); err != nil {
+		t.Fatalf("write template level.dat: %v", err)
+	}
+	writeTestPack(t, root, testPackSpec{
+		relDir:  "templates/island/behavior_packs/island_bp",
+		name:    "Island BP",
+		uuid:    "22222222-2222-2222-2222-222222222222",
+		modules: bpModules("22222222-aaaa-2222-2222-222222222222"),
+	})
+
+	addons, err := SearchAddons(root)
+	if err != nil {
+		t.Fatalf("SearchAddons() error = %v", err)
+	}
+	if len(addons) != 2 {
+		t.Fatalf("len(addons) = %d, want 2 (src/my-addon and templates/island); got %+v", len(addons), addons)
+	}
+	if addons[0].ID != "my-addon" || addons[1].ID != "island_bp" {
+		t.Errorf("IDs = [%q, %q], want [my-addon, island_bp]", addons[0].ID, addons[1].ID)
+	}
+}
+
+func TestSearchAddonsWithOptions_IgnoreDirs(t *testing.T) {
+	root := t.TempDir()
+	writeTestPack(t, root, testPackSpec{
+		relDir:  "packs/real-bp",
+		name:    "Real BP",
+		uuid:    "11111111-1111-1111-1111-111111111111",
+		modules: bpModules("11111111-aaaa-1111-1111-111111111111"),
+	})
+	// Ignored by basename (case-insensitive)
+	writeTestPack(t, root, testPackSpec{
+		relDir:  "Custom_World/bp",
+		name:    "World BP",
+		uuid:    "11111111-1111-1111-1111-111111111111",
+		modules: bpModules("99999999-aaaa-9999-9999-999999999999"),
+	})
+	// Ignored by relative path
+	writeTestPack(t, root, testPackSpec{
+		relDir:  "nested/skip_me/bp",
+		name:    "Rel Ignored BP",
+		uuid:    "11111111-1111-1111-1111-111111111111",
+		modules: bpModules("88888888-aaaa-8888-8888-888888888888"),
+	})
+	// Ignored by absolute path
+	absIgnored := filepath.Join(root, "abs_skip")
+	writeTestPack(t, root, testPackSpec{
+		relDir:  "abs_skip/bp",
+		name:    "Abs Ignored BP",
+		uuid:    "11111111-1111-1111-1111-111111111111",
+		modules: bpModules("77777777-aaaa-7777-7777-777777777777"),
+	})
+
+	addons, err := SearchAddonsWithOptions(root, SearchOptions{
+		IgnoreDirs: []string{"custom_world", "nested/SKIP_ME", absIgnored, filepath.Base(root)},
+	})
+	if err != nil {
+		t.Fatalf("SearchAddonsWithOptions() error = %v", err)
+	}
+	if len(addons) != 1 || addons[0].ID != "real-bp" {
+		t.Fatalf("got addons=%+v, want single addon real-bp", addons)
+	}
+}
+
+func TestSearchAddons_SymlinkDoesNotStealCanonicalPath(t *testing.T) {
+	root := t.TempDir()
+	realDir := writeTestPack(t, root, testPackSpec{
+		relDir:  "z-real/bp",
+		name:    "Z Real BP",
+		uuid:    "11111111-1111-1111-1111-111111111111",
+		modules: bpModules("11111111-aaaa-1111-1111-111111111111"),
+	})
+
+	// Same-level symlink sorting alphabetically before z-real
+	topAlias := filepath.Join(root, "a-top-alias")
+	if err := os.Symlink(realDir, topAlias); err != nil {
+		t.Skipf("symlink creation not permitted: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Remove(topAlias) })
+
+	// Cross-subtree symlink inside earlier sibling dir pointing to z-real/bp
+	nestedDir := filepath.Join(root, "a-nested")
+	if err := os.MkdirAll(nestedDir, 0o755); err != nil {
+		t.Fatalf("mkdir a-nested: %v", err)
+	}
+	nestedAlias := filepath.Join(nestedDir, "link-to-z")
+	if err := os.Symlink(realDir, nestedAlias); err != nil {
+		t.Skipf("nested symlink creation not permitted: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Remove(nestedAlias) })
+
+	addons, err := SearchAddons(root)
+	if err != nil {
+		t.Fatalf("SearchAddons() error = %v", err)
+	}
+	if len(addons) != 1 {
+		t.Fatalf("len(addons) = %d, want 1; got %+v", len(addons), addons)
+	}
+	if addons[0].ID != "z-real" {
+		t.Errorf("ID = %q, want %q", addons[0].ID, "z-real")
+	}
+	if addons[0].Behavior[0].PackPath != realDir {
+		t.Errorf("PackPath = %q, want canonical %q", addons[0].Behavior[0].PackPath, realDir)
+	}
+	wantRel := filepath.Join("z-real", "bp")
+	if addons[0].Behavior[0].RelPath != wantRel {
+		t.Errorf("RelPath = %q, want %q", addons[0].Behavior[0].RelPath, wantRel)
+	}
+}
+
+func TestSearchAddons_V1ClientDataAndLegacyJavascript(t *testing.T) {
+	root := t.TempDir()
+	writeTestPack(t, root, testPackSpec{
+		relDir:    "v1-client-data",
+		formatVer: 1,
+		name:      "V1 Client Data BP",
+		uuid:      "11111111-1111-1111-1111-111111111111",
+		modules: []map[string]any{
+			{"type": "client_data", "uuid": "11111111-aaaa-1111-1111-111111111111", "version": []int{1, 0, 0}},
+		},
+	})
+	writeTestPack(t, root, testPackSpec{
+		relDir: "legacy-js",
+		name:   "Legacy JS BP",
+		uuid:   "22222222-2222-2222-2222-222222222222",
+		modules: []map[string]any{
+			{"type": "javascript", "uuid": "22222222-aaaa-2222-2222-222222222222", "version": []int{1, 0, 0}, "entry": "scripts/main.js"},
+		},
+	})
+
+	addons, err := SearchAddons(root)
+	if err != nil {
+		t.Fatalf("SearchAddons() error = %v", err)
+	}
+	if len(addons) != 2 {
+		t.Fatalf("len(addons) = %d, want 2; got %+v", len(addons), addons)
+	}
+	// Sorted by RelPath: "legacy-js" < "v1-client-data"
+	if addons[0].ID != "legacy-js" || !addons[0].HasBehavior() || !addons[0].Behavior[0].HasScripts || addons[0].Behavior[0].ScriptEntry != "scripts/main.js" {
+		t.Errorf("unexpected legacy-js addon: %+v", addons[0])
+	}
+	if addons[1].ID != "v1-client-data" || !addons[1].HasBehavior() || addons[1].Behavior[0].HasScripts {
+		t.Errorf("unexpected v1-client-data addon: %+v", addons[1])
+	}
+}
+
+func TestSearchAddons_CrossPlatformSlashSorting(t *testing.T) {
+	root := t.TempDir()
+	// '/' (47) < 'A' (65) < '\' (92), so slash-normalized sorting must always place
+	// "pack/bp" before "packA/bp" on both Unix and Windows.
+	writeTestPack(t, root, testPackSpec{
+		relDir:  "packA/bp",
+		name:    "Pack A",
+		uuid:    "22222222-2222-2222-2222-222222222222",
+		modules: bpModules("22222222-aaaa-2222-2222-222222222222"),
+	})
+	writeTestPack(t, root, testPackSpec{
+		relDir:  "pack/bp",
+		name:    "Pack Base",
+		uuid:    "11111111-1111-1111-1111-111111111111",
+		modules: bpModules("11111111-aaaa-1111-1111-111111111111"),
+	})
+
+	addons, err := SearchAddons(root)
+	if err != nil {
+		t.Fatalf("SearchAddons() error = %v", err)
+	}
+	if len(addons) != 2 {
+		t.Fatalf("len(addons) = %d, want 2", len(addons))
+	}
+	if addons[0].ID != "pack" || addons[1].ID != "packA" {
+		t.Errorf("order = [%q, %q], want [pack, packA]", addons[0].ID, addons[1].ID)
+	}
+}
+
+func TestSearchAddons_BrokenManifestSymlinkReturnsError(t *testing.T) {
+	root := t.TempDir()
+	packDir := filepath.Join(root, "broken-link-pack")
+	if err := os.MkdirAll(packDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	brokenLink := filepath.Join(packDir, "manifest.json")
+	if err := os.Symlink(filepath.Join(root, "does-not-exist.json"), brokenLink); err != nil {
+		t.Skipf("symlink creation not permitted: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Remove(brokenLink) })
+
+	_, err := SearchAddons(root)
+	if err == nil {
+		t.Fatalf("expected error for broken manifest.json symlink, got nil")
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("err = %v, want wrapping fs.ErrNotExist", err)
+	}
+}
+
+func TestDeriveFromRootDir_MultipleGenericParentsAndIDLengthCap(t *testing.T) {
+	base := t.TempDir()
+	nestedRoot := filepath.Join(base, "multi-generic-proj", "src", "behavior_packs")
+	writeTestPack(t, nestedRoot, testPackSpec{
+		relDir:  ".",
+		name:    "Nested Generic",
+		uuid:    "11111111-1111-1111-1111-111111111111",
+		modules: bpModules("11111111-aaaa-1111-1111-111111111111"),
+	})
+	addons, err := SearchAddons(nestedRoot)
+	if err != nil {
+		t.Fatalf("SearchAddons() error = %v", err)
+	}
+	if len(addons) != 1 || addons[0].ID != "multi-generic-proj" {
+		t.Fatalf("got addons=%+v, want ID=multi-generic-proj", addons)
+	}
+
+	// Length cap: ASCII > 128 bytes
+	longASCII := strings.Repeat("a", 127) + "." + strings.Repeat("b", 50)
+	gotASCII := sanitizeAddonID(longASCII)
+	if len(gotASCII) == 0 || len(gotASCII) > maxAddonIDBytes {
+		t.Errorf("len(sanitizeAddonID(longASCII)) = %d, want (0, %d]", len(gotASCII), maxAddonIDBytes)
+	}
+	if strings.HasSuffix(gotASCII, ".") || strings.HasSuffix(gotASCII, "-") {
+		t.Errorf("sanitized ID must not end with dot/hyphen: %q", gotASCII)
+	}
+
+	// Length cap: multi-byte UTF-8 > 128 bytes must stay valid UTF-8
+	longJP := strings.Repeat("日本語", 50) // 450 bytes
+	gotJP := sanitizeAddonID(longJP)
+	if len(gotJP) == 0 || len(gotJP) > maxAddonIDBytes {
+		t.Errorf("len(sanitizeAddonID(longJP)) = %d, want (0, %d]", len(gotJP), maxAddonIDBytes)
+	}
+	if !utf8.ValidString(gotJP) {
+		t.Errorf("sanitized UTF-8 ID is not valid UTF-8: %q", gotJP)
 	}
 }

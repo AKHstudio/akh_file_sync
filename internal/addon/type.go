@@ -33,6 +33,13 @@ const (
 	FilterResource PackFilter = "resource"
 )
 
+// SearchOptions configures optional behavior for addon discovery.
+type SearchOptions struct {
+	// IgnoreDirs lists additional directory names, root-relative paths, or
+	// absolute paths to skip during scanning (matched case-insensitively).
+	IgnoreDirs []string
+}
+
 // AddonEntry represents a single discovered pack directory and its parsed manifest prior to grouping.
 type AddonEntry struct {
 	Dir      string

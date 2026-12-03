@@ -910,3 +910,89 @@ func TestManifestScriptEntry(t *testing.T) {
 		})
 	}
 }
+
+func TestVersionUnmarshalTrimsWhitespace(t *testing.T) {
+	var v Version
+	if err := json.Unmarshal([]byte(`"  1.2.3  "`), &v); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if v.String() != "1.2.3" {
+		t.Errorf("String() = %q, want %q", v.String(), "1.2.3")
+	}
+	if arr, ok := v.IntSlice(); !ok || arr != ([3]int{1, 2, 3}) {
+		t.Errorf("IntSlice() = (%v, %v), want ([1 2 3], true)", arr, ok)
+	}
+}
+
+func TestDependencyVersionOmitZeroRoundTrip(t *testing.T) {
+	raw := `{
+		"format_version": 2,
+		"header": {
+			"name": "Dep Test",
+			"uuid": "11111111-1111-1111-1111-111111111111",
+			"version": [1, 0, 0]
+		},
+		"modules": [
+			{"type": "data", "uuid": "22222222-2222-2222-2222-222222222222", "version": [1, 0, 0]}
+		],
+		"dependencies": [
+			{"uuid": "33333333-3333-3333-3333-333333333333"},
+			{"uuid": "44444444-4444-4444-4444-444444444444", "version": [0, 0, 0]}
+		]
+	}`
+	m, err := LoadManifest(writeTestManifest(t, []byte(raw)))
+	if err != nil {
+		t.Fatalf("LoadManifest failed: %v", err)
+	}
+	if len(m.Dependencies) != 2 {
+		t.Fatalf("len(Dependencies) = %d, want 2", len(m.Dependencies))
+	}
+	if !m.Dependencies[0].Version.IsZero() {
+		t.Errorf("Dependencies[0].Version should be zero, got %+v", m.Dependencies[0].Version)
+	}
+	if m.Dependencies[1].Version.IsZero() {
+		t.Errorf("Dependencies[1].Version ([0,0,0]) must not be zero")
+	}
+
+	marshaled, err := json.Marshal(m)
+	if err != nil {
+		t.Fatalf("json.Marshal(manifest) failed on omitted dependency version: %v", err)
+	}
+	var roundTrip Manifest
+	if err := json.Unmarshal(marshaled, &roundTrip); err != nil {
+		t.Fatalf("round-trip unmarshal failed: %v", err)
+	}
+	if !roundTrip.Dependencies[0].Version.IsZero() {
+		t.Errorf("round-trip Dependencies[0].Version should stay zero, got %+v", roundTrip.Dependencies[0].Version)
+	}
+	if arr, ok := roundTrip.Dependencies[1].Version.IntSlice(); !ok || arr != ([3]int{0, 0, 0}) {
+		t.Errorf("round-trip Dependencies[1].Version = (%v, %v), want ([0 0 0], true)", arr, ok)
+	}
+}
+
+func TestManifestScriptEntry_LegacyJavascriptModule(t *testing.T) {
+	t.Run("javascript module valid entry", func(t *testing.T) {
+		m := Manifest{Modules: []Module{{Type: "javascript", Entry: "scripts/legacy.js"}}}
+		entry, has, err := m.ScriptEntry()
+		if err != nil || !has || entry != "scripts/legacy.js" {
+			t.Fatalf("ScriptEntry() = (%q, %v, %v), want (scripts/legacy.js, true, nil)", entry, has, err)
+		}
+	})
+	t.Run("javascript module rejects traversal", func(t *testing.T) {
+		m := Manifest{Modules: []Module{{Type: " JavaScript ", Entry: "../escape.js"}}}
+		_, has, err := m.ScriptEntry()
+		if !has || !errors.Is(err, ErrInvalidScriptEntry) {
+			t.Fatalf("ScriptEntry() = (has=%v, err=%v), want (true, ErrInvalidScriptEntry)", has, err)
+		}
+	})
+	t.Run("script + javascript duplicate rejected", func(t *testing.T) {
+		m := Manifest{Modules: []Module{
+			{Type: "script", Entry: "scripts/a.js"},
+			{Type: "javascript", Entry: "scripts/b.js"},
+		}}
+		_, has, err := m.ScriptEntry()
+		if !has || !errors.Is(err, ErrInvalidScriptEntry) {
+			t.Fatalf("ScriptEntry() = (has=%v, err=%v), want (true, ErrInvalidScriptEntry)", has, err)
+		}
+	})
+}
