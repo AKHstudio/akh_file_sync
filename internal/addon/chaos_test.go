@@ -18,7 +18,7 @@ import (
 	junction "github.com/nyaosorg/go-windows-junction"
 )
 
-// extractFixtureTarGz extracts test/fixtures/fixture.tar.gz into dstDir using
+// extractFixtureTarGz extracts testdata/fixture.tar.gz into dstDir using
 // pure Go stdlib so tests work reliably without external tar binaries.
 func extractFixtureTarGz(t *testing.T, archivePath, dstDir string) {
 	t.Helper()
@@ -93,11 +93,11 @@ func writeRawManifest(t *testing.T, dir, filename string, data []byte) string {
 }
 
 // ---------------------------------------------------------------------------
-// 1. Real Fixtures from test/fixtures/fixture.tar.gz
+// 1. Real Fixtures from testdata/fixture.tar.gz
 // ---------------------------------------------------------------------------
 
 func TestChaos_RealFixtureArchive(t *testing.T) {
-	archivePath := filepath.Join("..", "..", "test", "fixtures", "fixture.tar.gz")
+	archivePath := filepath.Join("testdata", "fixture.tar.gz")
 	if _, err := os.Stat(archivePath); err != nil {
 		t.Fatalf("real fixture archive not found at %q: %v", archivePath, err)
 	}
