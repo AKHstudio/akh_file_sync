@@ -915,3 +915,95 @@ func TestE2E_WatchRebuildAndCleanContextCancel(t *testing.T) {
 		t.Fatal("timed out waiting for watch to exit after context cancel")
 	}
 }
+
+func TestE2E_InitBuildAndDistNonInteractive(t *testing.T) {
+	workspace := t.TempDir()
+	t.Chdir(workspace)
+
+	// 1. Run `akhsync init -y my-first-addon --no-git`
+	if _, _, err := runCLI(t, "init", "-y", "my-first-addon", "--no-git"); err != nil {
+		t.Fatalf("akhsync init -y failed: %v", err)
+	}
+
+	projDir := filepath.Join(workspace, "my-first-addon")
+	if _, err := os.Stat(filepath.Join(projDir, "akhsync.config.json")); err != nil {
+		t.Fatalf("akhsync.config.json missing after init: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(projDir, "tsconfig.json")); err != nil {
+		t.Fatalf("tsconfig.json missing after TS init: %v", err)
+	}
+
+	// 2. Chdir into generated project and run `akhsync build` then `akhsync dist -t addon`.
+	t.Chdir(projDir)
+
+	if _, _, err := runCLI(t, "build"); err != nil {
+		t.Fatalf("akhsync build failed on freshly initialized project: %v", err)
+	}
+	builtJS := filepath.Join(projDir, "build", "my-first-addon", "behavior_packs", "scripts", "main.js")
+	if _, err := os.Stat(builtJS); err != nil {
+		t.Fatalf("expected compiled main.js at %q: %v", builtJS, err)
+	}
+
+	if _, _, err := runCLI(t, "dist", "-t", "addon"); err != nil {
+		t.Fatalf("akhsync dist -t addon failed on freshly initialized project: %v", err)
+	}
+	mcaddonPath := filepath.Join(projDir, "dist", "my-first-addon-1.0.0.mcaddon")
+	entries := readZipMap(t, mcaddonPath)
+	if _, ok := entries["behavior_packs/manifest.json"]; !ok {
+		t.Errorf("missing behavior_packs/manifest.json in .mcaddon: %v", entries)
+	}
+	if _, ok := entries["behavior_packs/scripts/main.js"]; !ok {
+		t.Errorf("missing behavior_packs/scripts/main.js in .mcaddon: %v", entries)
+	}
+	if _, ok := entries["resource_packs/manifest.json"]; !ok {
+		t.Errorf("missing resource_packs/manifest.json in .mcaddon: %v", entries)
+	}
+}
+
+func TestE2E_InitInteractiveMode(t *testing.T) {
+	workspace := t.TempDir()
+	t.Chdir(workspace)
+
+	origInteractive := isInteractiveInput
+	isInteractiveInput = func(io.Reader) bool { return true }
+	t.Cleanup(func() { isInteractiveInput = origInteractive })
+
+	var outBuf, errBuf bytes.Buffer
+	cmd := NewRootCmd()
+	cmd.SetOut(&outBuf)
+	cmd.SetErr(&errBuf)
+	cmd.SetIn(strings.NewReader("Cool Addon\nMy desc\njs\nbehavior\nn\n"))
+	cmd.SetArgs([]string{"init", "interactive-proj"})
+
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("interactive init failed: %v (stderr=%s)", err, errBuf.String())
+	}
+
+	projDir := filepath.Join(workspace, "interactive-proj")
+	// Must generate JS + BP-only + no git + no tsconfig.json.
+	if _, err := os.Stat(filepath.Join(projDir, "tsconfig.json")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("expected no tsconfig.json for js choice, stat err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(projDir, ".git")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("expected no .git for 'n' choice, stat err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(projDir, "src", "Cool-Addon", "resource_packs")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("expected no resource_packs for 'behavior' choice, stat err=%v", err)
+	}
+	mainJS := filepath.Join(projDir, "src", "Cool-Addon", "behavior_packs", "scripts", "main.js")
+	if _, err := os.Stat(mainJS); err != nil {
+		t.Fatalf("expected JS starter script at %q: %v", mainJS, err)
+	}
+	manifestBytes, err := os.ReadFile(filepath.Join(projDir, "src", "Cool-Addon", "behavior_packs", "manifest.json"))
+	if err != nil {
+		t.Fatalf("read manifest: %v", err)
+	}
+	if !strings.Contains(string(manifestBytes), `"Cool Addon"`) || !strings.Contains(string(manifestBytes), `"My desc"`) {
+		t.Errorf("manifest missing prompted name/description:\n%s", string(manifestBytes))
+	}
+
+	// Verify conflicting --git and --no-git is rejected.
+	if _, _, err := runCLI(t, "init", "-y", "bad-git-flags", "--git", "--no-git"); err == nil {
+		t.Error("expected error when both --git and --no-git are passed")
+	}
+}

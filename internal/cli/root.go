@@ -45,6 +45,7 @@ func NewRootCmd() *cobra.Command {
 	cmd.PersistentFlags().BoolVar(&debugFlag, "debug", false, "Run debug mode")
 
 	cmd.AddCommand(
+		newInitCmd(),
 		newBuildCmd(),
 		newSyncCmd(),
 		newAsyncCmd(),
