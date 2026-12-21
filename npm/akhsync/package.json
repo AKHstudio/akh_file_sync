@@ -1,0 +1,35 @@
+{
+  "name": "@akhstudio/akhsync",
+  "version": "2.0.0",
+  "description": "CLI tool for Minecraft Bedrock Edition add-on development (powered by Go + esbuild)",
+  "license": "GPL-3.0-or-later",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AKHstudio/akh_file_sync.git"
+  },
+  "homepage": "https://github.com/AKHstudio/akh_file_sync#readme",
+  "bugs": {
+    "url": "https://github.com/AKHstudio/akh_file_sync/issues"
+  },
+  "bin": {
+    "akhsync": "bin/akhsync"
+  },
+  "files": [
+    "bin/",
+    "lib/",
+    "README.md",
+    "LICENSE",
+    "THIRD_PARTY_LICENSES.txt"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "optionalDependencies": {
+    "@akhstudio/akhsync-win32-x64": "2.0.0",
+    "@akhstudio/akhsync-win32-arm64": "2.0.0",
+    "@akhstudio/akhsync-linux-x64": "2.0.0",
+    "@akhstudio/akhsync-linux-arm64": "2.0.0",
+    "@akhstudio/akhsync-darwin-x64": "2.0.0",
+    "@akhstudio/akhsync-darwin-arm64": "2.0.0"
+  }
+}

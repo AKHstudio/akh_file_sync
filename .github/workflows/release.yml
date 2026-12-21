@@ -1,0 +1,292 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (SemVer, e.g. 2.0.0 or 2.0.0-rc.1; defaults to tag name)"
+        required: false
+        type: string
+      publish_npm:
+        description: "Publish @akhstudio/akhsync and platform packages to npm"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      tag: ${{ steps.resolve.outputs.tag }}
+      prerelease: ${{ steps.resolve.outputs.prerelease }}
+      publish_npm: ${{ steps.resolve.outputs.publish_npm }}
+
+    steps:
+      - name: Resolve and validate release version
+        id: resolve
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PUBLISH_NPM: ${{ inputs.publish_npm }}
+        run: |
+          set -euo pipefail
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            if [ -n "$INPUT_VERSION" ]; then
+              raw_version="$INPUT_VERSION"
+            else
+              raw_version="$REF_NAME"
+            fi
+            if [ "$INPUT_PUBLISH_NPM" = "false" ]; then
+              publish_npm="false"
+            else
+              publish_npm="true"
+            fi
+          else
+            raw_version="$REF_NAME"
+            publish_npm="true"
+          fi
+
+          ver="${raw_version#v}"
+          if ! [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$ ]]; then
+            echo "Invalid SemVer version: '$raw_version'" >&2
+            exit 1
+          fi
+
+          tag="v${ver}"
+          if [[ "$ver" == *-* ]]; then
+            prerelease="true"
+          else
+            prerelease="false"
+          fi
+
+          {
+            echo "version=${ver}"
+            echo "tag=${tag}"
+            echo "prerelease=${prerelease}"
+            echo "publish_npm=${publish_npm}"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: prepare
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Generate third-party licenses
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist-release
+          go run github.com/google/go-licenses/v2@latest report . \
+            --ignore akh_file_sync \
+            --template=third_party_licenses.tpl \
+            > dist-release/THIRD_PARTY_LICENSES.txt
+
+      - name: Build 6 platform binaries and release archives
+        shell: bash
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist-binaries dist-archives
+
+          targets=(
+            "windows amd64 win32 x64 .exe zip"
+            "windows arm64 win32 arm64 .exe zip"
+            "linux amd64 linux x64 '' tar.gz"
+            "linux arm64 linux arm64 '' tar.gz"
+            "darwin amd64 darwin x64 '' tar.gz"
+            "darwin arm64 darwin arm64 '' tar.gz"
+          )
+
+          for entry in "${targets[@]}"; do
+            read -r goos goarch npm_os npm_arch ext fmt <<< "$entry"
+            if [ "$ext" = "''" ]; then
+              ext=""
+            fi
+
+            bin_file="dist-binaries/akhsync-${npm_os}-${npm_arch}${ext}"
+            echo "Building ${bin_file} (${goos}/${goarch})..."
+            CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" \
+              go build -trimpath \
+              -ldflags "-s -w -X akh_file_sync/internal/cli.version=${TAG}" \
+              -o "$bin_file" .
+
+            stage_dir="$(mktemp -d)"
+            cp "$bin_file" "${stage_dir}/akhsync${ext}"
+            if [ -z "$ext" ]; then
+              chmod 0755 "${stage_dir}/akhsync"
+            fi
+            cp LICENSE "${stage_dir}/LICENSE"
+            cp dist-release/THIRD_PARTY_LICENSES.txt "${stage_dir}/THIRD_PARTY_LICENSES.txt"
+
+            archive_base="akhsync-${TAG}-${npm_os}-${npm_arch}"
+            if [ "$fmt" = "zip" ]; then
+              (cd "$stage_dir" && zip -q -r "${GITHUB_WORKSPACE}/dist-archives/${archive_base}.zip" .)
+            else
+              tar -C "$stage_dir" -czf "dist-archives/${archive_base}.tar.gz" .
+            fi
+            rm -rf "$stage_dir"
+          done
+
+          cp dist-release/THIRD_PARTY_LICENSES.txt dist-archives/THIRD_PARTY_LICENSES.txt
+          (
+            cd dist-archives
+            sha256sum akhsync-* > SHA256SUMS.txt
+          )
+          ls -la dist-binaries dist-archives
+
+      - name: Upload release binaries artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-binaries
+          path: |
+            dist-binaries/
+            dist-release/THIRD_PARTY_LICENSES.txt
+          if-no-files-found: error
+
+      - name: Upload release archives artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-archives
+          path: dist-archives/
+          if-no-files-found: error
+
+  github-release:
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download release archives
+        uses: actions/download-artifact@v4
+        with:
+          name: release-archives
+          path: dist-archives
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.prepare.outputs.tag }}
+          name: ${{ needs.prepare.outputs.tag }}
+          generate_release_notes: true
+          prerelease: ${{ needs.prepare.outputs.prerelease == 'true' }}
+          files: dist-archives/*
+
+  npm-publish:
+    needs: [prepare, build, github-release]
+    if: needs.prepare.outputs.publish_npm == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Download release binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: release-binaries
+          path: .
+
+      - name: Stage npm packages
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          node scripts/package-npm.mjs \
+            --version "$VERSION" \
+            --binaries-dir dist-binaries \
+            --out-dir dist-npm \
+            --licenses dist-release/THIRD_PARTY_LICENSES.txt
+
+      - name: Smoke test staged npm wrapper against linux-x64 package
+        shell: bash
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          set -euo pipefail
+          smoke_dir="$(mktemp -d)"
+          trap 'rm -rf "$smoke_dir"' EXIT
+          mkdir -p "${smoke_dir}/node_modules/@akhstudio"
+          cp -a dist-npm/akhsync "${smoke_dir}/node_modules/@akhstudio/akhsync"
+          cp -a dist-npm/akhsync-linux-x64 "${smoke_dir}/node_modules/@akhstudio/akhsync-linux-x64"
+          ver_out="$("${smoke_dir}/node_modules/@akhstudio/akhsync/bin/akhsync" -v)"
+          echo "Smoke test output: ${ver_out}"
+          if [[ "$ver_out" != *"$TAG"* ]]; then
+            echo "Expected version output to contain ${TAG}, got: ${ver_out}" >&2
+            exit 1
+          fi
+
+      - name: Publish platform packages and wrapper to npm
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
+            echo "NPM_TOKEN secret is not configured" >&2
+            exit 1
+          fi
+
+          publish_args=(--access public --provenance)
+          if [ "$PRERELEASE" = "true" ]; then
+            publish_args+=(--tag next)
+          fi
+
+          platform_dirs=(
+            dist-npm/akhsync-win32-x64
+            dist-npm/akhsync-win32-arm64
+            dist-npm/akhsync-linux-x64
+            dist-npm/akhsync-linux-arm64
+            dist-npm/akhsync-darwin-x64
+            dist-npm/akhsync-darwin-arm64
+          )
+
+          publish_if_needed() {
+            local dir="$1"
+            local pkg_name
+            pkg_name="$(node -p "require('./${dir}/package.json').name")"
+            if npm view "${pkg_name}@${VERSION}" version >/dev/null 2>&1; then
+              echo "Skipping ${pkg_name}@${VERSION} (already published)"
+              return 0
+            fi
+            echo "Publishing ${pkg_name}@${VERSION}..."
+            (cd "$dir" && npm publish "${publish_args[@]}")
+          }
+
+          for dir in "${platform_dirs[@]}"; do
+            publish_if_needed "$dir"
+          done
+
+          publish_if_needed dist-npm/akhsync

@@ -10,6 +10,7 @@ const navItems = [
     { href: '/installation', label: 'インストール方法' },
     { href: '/quickstart', label: 'クイックスタートガイド' },
     { href: '/#commands', label: 'コマンド一覧' },
+    { href: '/commands/init', label: 'init コマンド', sub: true },
     { href: '/commands/build', label: 'build コマンド', sub: true },
     { href: '/commands/sync', label: 'sync コマンド', sub: true },
     { href: '/commands/async', label: 'async コマンド', sub: true },

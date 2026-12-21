@@ -31,7 +31,7 @@ export default function CodeBlock({ code, lang = 'code' }: CodeBlockProps) {
                 </button>
             </div>
             <div className={styles.codeContent}>
-                <code dangerouslySetInnerHTML={{ __html: code }} />
+                <code>{code}</code>
             </div>
         </div>
     );
