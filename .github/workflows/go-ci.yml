@@ -56,3 +56,23 @@ jobs:
       - name: Run tests
         shell: bash
         run: go test -race -count=1 ./...
+
+  npm-wrapper:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Check package-npm.mjs syntax
+        shell: bash
+        run: node --check scripts/package-npm.mjs
+
+      - name: Run npm wrapper unit tests
+        shell: bash
+        run: node --test npm/akhsync/lib/cli.test.mjs
