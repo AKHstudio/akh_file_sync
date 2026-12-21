@@ -2,41 +2,52 @@ import PageHeader from '@/components/PageHeader/PageHeader';
 import ContentSection from '@/components/ContentSection/ContentSection';
 import CodeBlock from '@/components/CodeBlock/CodeBlock';
 import InfoBox from '@/components/InfoBox/InfoBox';
+import Alert from '@/components/Alert/Alert';
 import NavigationButtons from '@/components/NavigationButtons/NavigationButtons';
 import styles from '../commands.module.css';
 
 export default function SyncCommand() {
     return (
         <>
-            <PageHeader title='🔄 akhsync sync' description='アドオンを開発環境に同期するコマンド' />
+            <PageHeader title='🔄 akhsync sync' description='ビルド成果物をジャンクション / シンボリックリンクで Minecraft へ同期するコマンド' />
 
             <ContentSection>
                 <h2>概要</h2>
                 <p>
-                    アドオンのソースコードを <code>development_{'{type}'}_packs</code> に同期します。
+                    アドオンをビルドし、<code>syncTargetDir</code>（デフォルトは Minecraft Bedrock の <code>com.mojang</code>）配下の <code>development_behavior_packs</code> および <code>development_resource_packs</code> へ、軽量なディレクトリリンク（<code>akhsync-&lt;addonID&gt;</code>）を作成します。
                 </p>
+
+                <Alert type='tip' title='💡 ファイルコピー不要のべき等リンク同期'>
+                    <p>
+                        v2 では毎回ファイルを丸ごとコピーする代わりに、<strong>Windows では NTFS ディレクトリジャンクション（管理者権限不要）</strong>、<strong>Linux / macOS ではシンボリックリンク</strong>を作成します。
+                    </p>
+                    <p>
+                        既に正しいビルド出力先を指すリンクが存在する場合はそのまま維持（べき等）され、リンク先が異なる場合のみ安全に張り替えます。
+                    </p>
+                </Alert>
             </ContentSection>
 
             <ContentSection>
                 <h2>Process</h2>
-                <p>syncコマンドは以下のプロセスで実行されます:</p>
+                <p>
+                    <code>sync</code> コマンドは以下の手順で実行されます:
+                </p>
                 <ol style={{ listStyle: 'decimal', paddingLeft: '2rem', color: 'var(--text-secondary)' }}>
                     <li style={{ padding: '0.5rem 0' }}>
-                        指定されたアドオンディレクトリをビルドします(<code>--no-build</code> オプションが指定された場合はスキップされます)。
+                        対象のアドオンを <code>./build/</code> にインプレースビルドします（<code>--no-build</code> 指定時はスキップ）。
                     </li>
                     <li style={{ padding: '0.5rem 0' }}>
-                        前回の同期ファイルを <code>development_{'{type}'}_packs</code> から削除します。
+                        リンク先（<code>development_behavior_packs/akhsync-&lt;addonID&gt;</code>・<code>development_resource_packs/akhsync-&lt;addonID&gt;</code>）を事前検証します（同名の通常ディレクトリ・ファイルがある場合は上書きせず安全にエラー停止）。
                     </li>
                     <li style={{ padding: '0.5rem 0' }}>
-                        ビルド結果を <code>development_{'{type}'}_packs</code> にコピーします。
+                        必要なジャンクション / シンボリックリンクを作成または更新します（途中で失敗した場合は自動ロールバック）。
                     </li>
-                    <li style={{ padding: '0.5rem 0' }}>同期が完了したことを通知します。</li>
                 </ol>
             </ContentSection>
 
             <ContentSection>
                 <h2>Usage</h2>
-                <CodeBlock code='<span class="command">npx akhsync sync [directories...] [options]</span>' lang='bash' />
+                <CodeBlock code='akhsync sync [directory...] [options]' lang='bash' />
             </ContentSection>
 
             <ContentSection>
@@ -52,9 +63,9 @@ export default function SyncCommand() {
                         <tbody>
                             <tr>
                                 <td style={{ fontWeight: 600 }}>
-                                    <code>directories...</code>
+                                    <code>directory...</code>
                                 </td>
-                                <td>同期対象のアドオンのディレクトリ名を指定します。指定しない場合はすべてのアドオンが同期されます。</td>
+                                <td>同期対象のアドオン ID を指定します。省略した場合はプロジェクト内のすべてのアドオンが同期されます。</td>
                             </tr>
                         </tbody>
                     </table>
@@ -77,7 +88,29 @@ export default function SyncCommand() {
                                 <td style={{ fontWeight: 600 }}>
                                     <code>-d, --development</code>
                                 </td>
-                                <td>開発モードでビルドを行います。ソースマップが生成され、コードの最適化が無効になります。</td>
+                                <td>開発モード（ソースマップ付き・minify 無効）でビルドしてからリンク同期します。</td>
+                                <td>
+                                    <code>false</code>
+                                </td>
+                            </tr>
+                            <tr>
+                                <td style={{ fontWeight: 600 }}>
+                                    <code>-o, --only &lt;type&gt;</code>
+                                </td>
+                                <td>
+                                    同期対象のパック種別を <code>behavior</code>・<code>resource</code>・<code>all</code> から指定します。
+                                </td>
+                                <td>
+                                    <code>all</code>
+                                </td>
+                            </tr>
+                            <tr>
+                                <td style={{ fontWeight: 600 }}>
+                                    <code>--no-build</code>
+                                </td>
+                                <td>
+                                    ビルドをスキップし、既存の <code>./build/</code> 成果物へのリンク作成・更新のみを実行します。
+                                </td>
                                 <td>
                                     <code>false</code>
                                 </td>
@@ -86,24 +119,10 @@ export default function SyncCommand() {
                                 <td style={{ fontWeight: 600 }}>
                                     <code>--debug</code>
                                 </td>
-                                <td>デバッグモードでビルドを行います。詳細なログが出力されます。</td>
+                                <td>詳細なデバッグログを出力します（全コマンド共通のグローバルオプション）。</td>
                                 <td>
                                     <code>false</code>
                                 </td>
-                            </tr>
-                            <tr>
-                                <td style={{ fontWeight: 600 }}>
-                                    <code>--no-build</code>
-                                </td>
-                                <td>ビルドを行わずに同期のみを実行します。</td>
-                                <td>-</td>
-                            </tr>
-                            <tr>
-                                <td style={{ fontWeight: 600 }}>
-                                    <code>-o, --only &lt;type&gt;</code>
-                                </td>
-                                <td>指定したタイプ(behavior または resource)の同期のみ行います。指定しない場合は両方同期されます。</td>
-                                <td>-</td>
                             </tr>
                             <tr>
                                 <td style={{ fontWeight: 600 }}>
@@ -120,14 +139,17 @@ export default function SyncCommand() {
             <ContentSection>
                 <h2>Examples</h2>
 
-                <h3>通常同期</h3>
-                <CodeBlock code='<span class="command">npx akhsync sync</span>' lang='bash' />
+                <h3>ビルド＆リンク同期</h3>
+                <CodeBlock code='akhsync sync' lang='bash' />
 
-                <h3>開発モードで同期</h3>
-                <CodeBlock code='<span class="command">npx akhsync sync --development</span>' lang='bash' />
+                <h3>開発モードでビルド＆同期</h3>
+                <CodeBlock code='akhsync sync -d' lang='bash' />
 
-                <h3>ビルドをスキップして同期</h3>
-                <CodeBlock code='<span class="command">npx akhsync sync --no-build</span>' lang='bash' />
+                <h3>ビルドをスキップして既存ビルドをリンク</h3>
+                <CodeBlock code='akhsync sync --no-build' lang='bash' />
+
+                <h3>特定アドオンのリソースパックのみ同期</h3>
+                <CodeBlock code='akhsync sync my-addon --only resource' lang='bash' />
             </ContentSection>
 
             <ContentSection>
@@ -136,8 +158,7 @@ export default function SyncCommand() {
                     <p>
                         <strong>💡 開発時のワークフロー</strong>
                         <br />
-                        開発中は <code>--development</code> オプションを使用することで、Minecraftで即座にテストできます。
-                        <code>--no-build</code> オプションは、既にビルド済みのファイルを素早く同期したい場合に便利です。
+                        一度 <code>akhsync sync -d</code> でリンクを作成すれば、以降は <code>akhsync build -d</code> で再ビルドするだけで Minecraft 側の参照先が即座に更新されます。自動反映したい場合は <code>akhsync watch -d</code> を使うとさらに快適です。
                     </p>
                 </InfoBox>
             </ContentSection>

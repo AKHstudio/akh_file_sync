@@ -6,7 +6,7 @@ import styles from './layout.module.css';
 
 export const metadata: Metadata = {
     title: 'akhsync ドキュメント',
-    description: 'Minecraft Bedrock Edition アドオン開発のための強力なCLIライブラリ',
+    description: 'Minecraft Bedrock Edition アドオン開発のための高速な Go + esbuild 製 CLI ツール',
     icons: '/akh_file_sync/favicon.svg',
 };
 

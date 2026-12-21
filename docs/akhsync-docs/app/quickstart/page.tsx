@@ -9,148 +9,129 @@ import styles from './quickstart.module.css';
 export default function Quickstart() {
     return (
         <>
-            <PageHeader title='🚀 クイックスタートガイド' description='akhsyncを使ったアドオン開発をすぐに始める' />
+            <PageHeader title='🚀 クイックスタートガイド' description='akhsync init を使って最速で Minecraft Bedrock アドオン開発を始める' />
 
             <ContentSection>
-                <h2>1. npm の初期化</h2>
-                <p>まず、新しいプロジェクトを初期化します:</p>
-
-                <CodeBlock code='<span class="command">npm init your_project_name -y</span>' lang='bash' />
-
+                <h2>1. akhsync init でプロジェクトを作成</h2>
                 <p>
-                    このコマンドで <code>package.json</code> が自動的に作成されます。
+                    v2 では <code>akhsync init</code> コマンドひとつで、すぐにビルド可能なアドオンプロジェクト一式（新しい UUIDv4 入り <code>manifest.json</code>・<code>akhsync.config.json</code>・<code>package.json</code>・<code>tsconfig.json</code>・<code>.gitignore</code>）を作成できます。
                 </p>
-            </ContentSection>
 
-            <ContentSection>
-                <h2>2. ファイル構造の作成</h2>
-                <p>アドオン開発プロジェクトのルートディレクトリ構造は以下のようになります:</p>
+                <h3>対話形式で作成</h3>
+                <CodeBlock code='akhsync init my-addon' lang='bash' />
+
+                <h3>フラグ指定で非対話作成</h3>
+                <CodeBlock code='akhsync init my-addon -y --lang ts --pack all' lang='bash' />
+
+                <p>生成されるディレクトリ構成の例:</p>
 
                 {/* prettier-ignore */}
                 <div className={styles.fileTree}>
-                    {`your_project_root
-    |-- src/ (開発用ソースコード)
-        |-- addon1/
-            |-- behavior_packs/
-            |   |-- scripts/
-            |       |-- main.js
-            |-- resource_packs/
-        |-- addon2/ (複数のアドオンを開発する場合 - オプション)
-            |-- behavior_packs/
-            |   |-- scripts/
-            |       |-- main.ts
-            |-- resource_packs/
-    |-- world/ (ビルド用のワールドデータ - オプション)
-    |-- tsconfig.json (TypeScriptを使用する場合のみ)
-    |-- package.json`}
+                    {`my-addon/
+├── akhsync.config.json
+├── package.json
+├── tsconfig.json        (TypeScript 選択時)
+├── .gitignore
+└── src/
+    └── my-addon/
+        ├── behavior_packs/
+        │   ├── manifest.json
+        │   └── scripts/
+        │       └── main.ts
+        └── resource_packs/
+            ├── manifest.json
+            └── texts/
+                └── en_US.lang`}
                 </div>
 
-                <p>この構造に従ってディレクトリとファイルを作成してください。</p>
-            </ContentSection>
-
-            <ContentSection>
-                <h2>3. 必要なライブラリのインストール</h2>
-                <p>
-                    使用したいバージョンに応じて <code>@minecraft</code> ライブラリをインストールします。
-                </p>
-
-                <h3>akhsync</h3>
-                <CodeBlock code='<span class="command">npm install @akhstudio/akhsync@latest --save-dev</span>' lang='bash' />
-
-                <h3>@minecraft/server</h3>
-                <CodeBlock code='<span class="command">npm install @minecraft/server@latest --save-dev</span>' lang='bash' />
-
-                <h3>@minecraft/server-ui (UI を使用する場合)</h3>
-                <CodeBlock code='<span class="command">npm install @minecraft/server-ui@latest --save-dev</span>' lang='bash' />
-            </ContentSection>
-
-            <ContentSection>
-                <h2>3.1 TypeScript を使用する場合は tsconfig.json を作成 (オプション)</h2>
-
-                <Alert type='important' title='❗ IMPORTANT'>
-                    <p>TypeScript を使用しない場合、このステップは不要です。</p>
-                </Alert>
-
-                <Alert type='note' title='📌 NOTE'>
-                    <p>以下の設定は例です。プロジェクトに合わせて調整してください。</p>
-
+                <Alert type='tip' title='💡 柔軟なディレクトリ構成（src/ は必須ではありません）'>
                     <p>
-                        <code>@minecraft/math</code> モジュールを使用する場合は、<code>paths</code> オプションを適宜調整してください。
+                        <code>akhsync init</code> は標準構成として <code>src/&lt;addonID&gt;/</code> を作成しますが、v2 のアドオン自動検出では <strong><code>src/</code> ディレクトリは必須ではありません</strong>。
                     </p>
-                    <p>以下の設定は例です。プロジェクトに合わせて調整してください。</p>
+                    <p>
+                        プロジェクトルート配下の任意のフォルダにある <code>manifest.json</code> を再帰的に検出し、UUID の依存関係からビヘイビアパックとリソースパックを自動でペアリングします（ルート直下の <code>behavior_packs/</code> / <code>resource_packs/</code>、<code>packs/bp</code>、複数アドオンフォルダなどに対応）。
+                    </p>
                 </Alert>
-
-                {/* prettier-ignore */}
-                <CodeBlock
-                    lang='tsconfig.json'
-                    code={`{
-    <span class="key">"compilerOptions"</span>: {
-        <span class="key">"target"</span>: <span class="string">"ES2020"</span>,
-        <span class="key">"module"</span>: <span class="string">"esnext"</span>,
-        <span class="key">"moduleResolution"</span>: <span class="string">"bundler"</span>,
-        <span class="key">"baseUrl"</span>: <span class="string">"./"</span>,
-        <span class="key">"paths"</span>: {
-            <span class="string">"@minecraft/math"</span>: [<span class="string">"node_modules/@minecraft/math/dist/minecraft-math.d.ts"</span>]
-        },
-        <span class="key">"resolvePackageJsonImports"</span>: true,
-        <span class="key">"allowJs"</span>: true,
-        <span class="key">"noEmit"</span>: true,
-        <span class="key">"esModuleInterop"</span>: true,
-        <span class="key">"forceConsistentCasingInFileNames"</span>: true,
-        <span class="key">"strict"</span>: true,
-        <span class="key">"skipLibCheck"</span>: true
-    },
-    <span class="key">"include"</span>: [<span class="string">"**/scripts/**/*"</span>],
-    <span class="key">"exclude"</span>: [<span class="string">"node_modules"</span>, <span class="string">"build"</span>, <span class="string">"dist"</span>]
-}`}
-                />
             </ContentSection>
 
             <ContentSection>
-                <h2>4. package.json にスクリプトを追加</h2>
+                <h2>2. 依存パッケージのインストール（Script API 利用時）</h2>
                 <p>
-                    <code>package.json</code> の <code>scripts</code> セクションに以下を追加します:
+                    生成されたプロジェクトは <code>npm install</code> なしでもそのまま <code>akhsync build</code> できますが、TypeScript の型補完や <code>@minecraft/server</code> 等の Script API を利用する場合はパッケージをインストールします:
                 </p>
 
-                {/* prettier-ignore */}
+                <CodeBlock code={`cd my-addon\nnpm install`} lang='bash' />
+
+                <p>UI API など追加モジュールを使う場合:</p>
+                <CodeBlock code='npm install -D @minecraft/server-ui' lang='bash' />
+
+                <Alert type='note' title='📌 @minecraft/* の外部モジュール扱い'>
+                    <p>
+                        <code>@minecraft/server</code>・<code>@minecraft/server-ui</code>・<code>@minecraft/server-admin</code>・<code>@minecraft/server-gametest</code>・<code>@minecraft/server-net</code>・<code>@minecraft/server-common</code>・<code>@minecraft/server-editor</code>・<code>@minecraft/debug-utilities</code> はビルド時に自動で external 扱いとなるため、追加のバンドラ設定は不要です。
+                    </p>
+                </Alert>
+            </ContentSection>
+
+            <ContentSection>
+                <h2>3. ビルド・同期・監視を実行</h2>
+                <p>作成したプロジェクトで実際にビルドや Minecraft への同期を試してみましょう:</p>
+
+                <h3>ビルド（./build/ に出力）</h3>
+                <CodeBlock code='akhsync build' lang='bash' />
+
+                <h3>開発モードでビルド＆リンク同期</h3>
+                <CodeBlock code='akhsync sync -d' lang='bash' />
+                <p>
+                    Windows では NTFS ジャンクション、Linux / macOS ではシンボリックリンクとして <code>development_behavior_packs</code> / <code>development_resource_packs</code> に同期されます。
+                </p>
+
+                <h3>リアルタイム監視で開発</h3>
+                <CodeBlock code='akhsync watch -d' lang='bash' />
+                <p>
+                    ファイルを保存するたびに自動で再ビルド＆同期されます（<code>Ctrl + C</code> で終了）。
+                </p>
+
+                <h3>配布パッケージ（.mcaddon / .mcworld）の生成</h3>
+                <CodeBlock code='akhsync dist -t addon --set-version 1.0.0' lang='bash' />
+            </ContentSection>
+
+            <ContentSection>
+                <h2>4. package.json の npm scripts 経由での実行</h2>
+                <p>
+                    <code>akhsync init</code> が生成する <code>package.json</code> には便利な npm scripts があらかじめ登録されています:
+                </p>
+
                 <CodeBlock
                     code={`{
-    <span class="key">"scripts"</span>: {
-        <span class="key">"build"</span>: <span class="string">"akhsync build"</span>,
-        <span class="key">"sync"</span>: <span class="string">"akhsync sync"</span>,
-        <span class="key">"async"</span>: <span class="string">"akhsync async"</span>,
-        <span class="key">"watch"</span>: <span class="string">"akhsync watch"</span>,
-        <span class="key">"dist"</span>: <span class="string">"akhsync dist"</span>
-    }
+  "scripts": {
+    "build": "akhsync build",
+    "build:dev": "akhsync build -d",
+    "sync": "akhsync sync",
+    "async": "akhsync async",
+    "watch": "akhsync watch -d",
+    "dist": "akhsync dist"
+  }
 }`}
                     lang='json'
                 />
 
-                <Alert type='tip' title='💡 TIP'>
+                <Alert type='tip' title='💡 npm run に追加オプションを渡す'>
                     <p>
-                        追加のオプションを指定したい場合は、<code>--</code> の後に追加してください。
+                        npm scripts に追加オプションを渡したい場合は、<code>--</code> の後ろに続けて指定します。
                     </p>
                 </Alert>
 
-                <CodeBlock code='<span class="command">npm run build -- --development</span>' lang='bash' />
+                <CodeBlock code='npm run dist -- -t addon,world --set-version 1.2.0' lang='bash' />
             </ContentSection>
 
             <ContentSection>
                 <h2>次のステップ</h2>
-                <p>セットアップが完了しました！次は実際にコマンドを使ってアドオン開発を始めましょう。</p>
-
-                <Alert type='note' title='📌 NOTE'>
-                    <p>
-                        ローカルインストールの場合、<code>npm run</code> を使わずに <code>npx akhsync</code> コマンドで直接実行することもできます。
-                    </p>
-                    <p>
-                        例: <code>npx akhsync build</code> または <code>npx akhsync watch</code>
-                    </p>
-                </Alert>
+                <p>各コマンドの詳細オプションや設定ファイルのカスタマイズ方法を確認しましょう。</p>
 
                 <div className={styles.quickLinks}>
-                    <QuickLinkCard href='/#commands' title='⌨️ コマンド一覧' description='利用可能なコマンドを確認' />
-                    <QuickLinkCard href='https://github.com/AKHstudio/akh_file_sync' title='📖 サンプル' description='GitHubでサンプルコードを見る' external />
+                    <QuickLinkCard href='/commands/init' title='✨ init コマンド' description='プロジェクト初期化オプションの詳細' />
+                    <QuickLinkCard href='/config' title='⚙️ 設定ファイル' description='akhsync.config.json の書き方' />
+                    <QuickLinkCard href='/#commands' title='⌨️ コマンド一覧' description='すべてのコマンドを確認' />
                 </div>
             </ContentSection>
 
@@ -161,9 +142,9 @@ export default function Quickstart() {
                     title: 'インストール',
                 }}
                 next={{
-                    href: '/#commands',
+                    href: '/commands/init',
                     label: '次へ →',
-                    title: 'コマンド一覧',
+                    title: 'init コマンド',
                 }}
             />
         </>
