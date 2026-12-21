@@ -9,23 +9,27 @@ import styles from '../commands.module.css';
 export default function WatchCommand() {
     return (
         <>
-            <PageHeader title='👀 akhsync watch' description='ファイルの変更を監視して自動ビルド・同期' />
+            <PageHeader title='👀 akhsync watch' description='プロジェクトの変更をリアルタイム監視して自動ビルド・同期するコマンド' />
 
             <ContentSection>
                 <h2>概要</h2>
-                <p>アドオンのbehaviorディレクトリの変更を監視し、変更があった場合に自動的にビルドと同期を行います。</p>
+                <p>
+                    起動時に初回のビルドとリンク同期を実行した後、<code>fsnotify</code> を用いてプロジェクトルート配下のビヘイビアパック・リソースパック双方のファイル変更を再帰的に監視します。
+                </p>
+                <p>
+                    変更を検知すると <strong>200ms のデバウンス</strong> 後に自動的に再ビルド＆同期を実行します。新規に作成されたサブディレクトリも自動で監視対象に追加されます。
+                </p>
 
-                <Alert type='warning' title='⚠️ WARNING'>
+                <Alert type='note' title='📌 自動除外されるディレクトリ'>
                     <p>
-                        監視中は連続でファイルを変更した場合、意図しない動作を引き起こす可能性があります。監視を停止するには、
-                        <code>Ctrl + C</code> を押してください。
+                        無限ループや不要な再ビルドを防ぐため、<code>build/</code>・<code>dist/</code>・ワールドディレクトリ（<code>worldDirName</code>）・<code>syncTargetDir</code>・<code>node_modules/</code>・ドット始まりディレクトリ（<code>.git</code> 等）の変更は自動的に無視されます。
                     </p>
                 </Alert>
             </ContentSection>
 
             <ContentSection>
                 <h2>Usage</h2>
-                <CodeBlock code='<span class="command">npx akhsync watch [directories...] [options]</span>' lang='bash' />
+                <CodeBlock code='akhsync watch [directory...] [options]' lang='bash' />
             </ContentSection>
 
             <ContentSection>
@@ -41,9 +45,9 @@ export default function WatchCommand() {
                         <tbody>
                             <tr>
                                 <td style={{ fontWeight: 600 }}>
-                                    <code>directories...</code>
+                                    <code>directory...</code>
                                 </td>
-                                <td>監視対象のアドオンのディレクトリ名を指定します。指定しない場合はすべてのアドオンが監視されます。</td>
+                                <td>自動ビルド＆同期の対象とするアドオン ID を指定します。省略した場合はプロジェクト内のすべてのアドオンが対象になります。</td>
                             </tr>
                         </tbody>
                     </table>
@@ -66,16 +70,27 @@ export default function WatchCommand() {
                                 <td style={{ fontWeight: 600 }}>
                                     <code>-d, --development</code>
                                 </td>
-                                <td>開発モードでビルドと同期を行います。ソースマップが生成され、コードの最適化が無効になります。</td>
+                                <td>開発モード（ソースマップ付き・minify 無効）で自動ビルド＆同期を行います。</td>
                                 <td>
                                     <code>false</code>
                                 </td>
                             </tr>
                             <tr>
                                 <td style={{ fontWeight: 600 }}>
+                                    <code>-o, --only &lt;type&gt;</code>
+                                </td>
+                                <td>
+                                    ビルド＆同期対象のパック種別を <code>behavior</code>・<code>resource</code>・<code>all</code> から指定します。
+                                </td>
+                                <td>
+                                    <code>all</code>
+                                </td>
+                            </tr>
+                            <tr>
+                                <td style={{ fontWeight: 600 }}>
                                     <code>--debug</code>
                                 </td>
-                                <td>デバッグモードでビルドと同期を行います。詳細なログが出力されます。</td>
+                                <td>検知したファイルイベントを含む詳細なデバッグログを出力します（全コマンド共通のグローバルオプション）。</td>
                                 <td>
                                     <code>false</code>
                                 </td>
@@ -95,33 +110,32 @@ export default function WatchCommand() {
             <ContentSection>
                 <h2>Examples</h2>
 
-                <h3>通常監視</h3>
-                <CodeBlock code='<span class="command">npx akhsync watch</span>' lang='bash' />
+                <h3>開発モードで監視（推奨）</h3>
+                <CodeBlock code='akhsync watch -d' lang='bash' />
 
-                <h3>開発モードで監視</h3>
-                <CodeBlock code='<span class="command">npx akhsync watch --development</span>' lang='bash' />
+                <h3>通常モードで監視</h3>
+                <CodeBlock code='akhsync watch' lang='bash' />
 
-                <h3>デバッグモードで監視</h3>
-                <CodeBlock code='<span class="command">npx akhsync watch --debug</span>' lang='bash' />
+                <h3>特定アドオンのビヘイビアパックのみ監視</h3>
+                <CodeBlock code='akhsync watch my-addon -d --only behavior' lang='bash' />
 
-                <h3>特定のアドオンを指定して監視</h3>
-                <CodeBlock code='<span class="command">npx akhsync watch informant test-addon</span>' lang='bash' />
+                <h3>デバッグログ付きで監視</h3>
+                <CodeBlock code='akhsync watch -d --debug' lang='bash' />
             </ContentSection>
 
             <ContentSection>
                 <h2>よくある使用例</h2>
                 <InfoBox>
                     <p>
-                        <strong>💡 開発時の効率化</strong>
+                        <strong>💡 リアルタイム開発ワークフロー</strong>
                         <br />
-                        開発中は <code>watch --development</code> を実行しておくことで、ファイルを保存するたびに自動的にMinecraftに反映されます。これにより、手動でビルドや同期を実行する手間が省けます。
+                        <code>akhsync watch -d</code> を起動したままエディタでスクリプトやリソースを編集すると、保存のたびに自動ビルド＆ジャンクション経由で Minecraft に反映されます。ビルドエラーが発生しても監視は継続し、修正して保存すれば自動で再ビルドされます。
                     </p>
                 </InfoBox>
 
-                <Alert type='tip' title='💡 TIP'>
+                <Alert type='tip' title='💡 監視の停止方法'>
                     <p>
-                        監視を停止する場合は、ターミナルで <code>Ctrl + C</code>
-                        (Windows/Linux)または <code>Cmd + C</code>(Mac)を押してください。
+                        監視を終了するには、ターミナルで <code>Ctrl + C</code> を押してください（<code>SIGINT</code> / <code>SIGTERM</code> を受け取って安全に終了します）。
                     </p>
                 </Alert>
             </ContentSection>

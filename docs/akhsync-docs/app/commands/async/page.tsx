@@ -9,21 +9,21 @@ import styles from '../commands.module.css';
 export default function AsyncCommand() {
     return (
         <>
-            <PageHeader title='⚡ akhsync async' description='同期したアドオンをクリアするコマンド' />
+            <PageHeader title='🧹 akhsync async' description='同期済みのジャンクション / シンボリックリンクを安全に解除するコマンド' />
 
             <ContentSection>
                 <h2>概要</h2>
                 <p>
-                    <code>development_{'{type}'}_packs</code> に同期したアドオンをクリアします。
+                    <code>akhsync sync</code> で <code>development_behavior_packs</code>・<code>development_resource_packs</code> に作成した <code>akhsync-&lt;addonID&gt;</code> のジャンクション / シンボリックリンクを解除します。
                 </p>
                 <p>
-                    ここでのクリアとは、<code>development_{'{type}'}_packs</code> フォルダ内のアドオンファイルを削除することを指します。
+                    引数なしで実行した場合は、現在のプロジェクトで検出されたアドオンに加えて、本プロジェクトの <code>./build/</code> を指している孤立した <code>akhsync-*</code> リンク（削除済み・リネーム済みアドオンの残りリンク）も自動的に検出してクリーンアップします。
                 </p>
             </ContentSection>
 
             <ContentSection>
                 <h2>Usage</h2>
-                <CodeBlock code='<span class="command">npx akhsync async [directories...] [options]</span>' lang='bash' />
+                <CodeBlock code='akhsync async [directory...] [options]' lang='bash' />
             </ContentSection>
 
             <ContentSection>
@@ -39,9 +39,9 @@ export default function AsyncCommand() {
                         <tbody>
                             <tr>
                                 <td style={{ fontWeight: 600 }}>
-                                    <code>directories...</code>
+                                    <code>directory...</code>
                                 </td>
-                                <td>クリア対象のアドオンのディレクトリ名を指定します。指定しない場合はすべてのアドオンがクリアされます。</td>
+                                <td>リンク解除対象のアドオン ID を指定します。省略した場合はプロジェクトのすべての同期リンク（孤立リンクを含む）が解除されます。</td>
                             </tr>
                         </tbody>
                     </table>
@@ -64,8 +64,21 @@ export default function AsyncCommand() {
                                 <td style={{ fontWeight: 600 }}>
                                     <code>-o, --only &lt;type&gt;</code>
                                 </td>
-                                <td>指定したタイプ(behavior または resource)のクリアのみ行います。指定しない場合は両方クリアされます。</td>
-                                <td>-</td>
+                                <td>
+                                    リンク解除対象のパック種別を <code>behavior</code>・<code>resource</code>・<code>all</code> から指定します。
+                                </td>
+                                <td>
+                                    <code>all</code>
+                                </td>
+                            </tr>
+                            <tr>
+                                <td style={{ fontWeight: 600 }}>
+                                    <code>--debug</code>
+                                </td>
+                                <td>詳細なデバッグログを出力します（全コマンド共通のグローバルオプション）。</td>
+                                <td>
+                                    <code>false</code>
+                                </td>
                             </tr>
                             <tr>
                                 <td style={{ fontWeight: 600 }}>
@@ -82,29 +95,29 @@ export default function AsyncCommand() {
             <ContentSection>
                 <h2>Examples</h2>
 
-                <h3>通常クリア</h3>
-                <CodeBlock code='<span class="command">npx akhsync async</span>' lang='bash' />
+                <h3>すべての同期リンクを解除</h3>
+                <CodeBlock code='akhsync async' lang='bash' />
 
-                <h3>特定のアドオンを指定してクリア</h3>
-                <CodeBlock code='<span class="command">npx akhsync async informant test-addon</span>' lang='bash' />
+                <h3>特定のアドオンのみリンク解除</h3>
+                <CodeBlock code='akhsync async my-addon extra-addon' lang='bash' />
 
-                <h3>特定のタイプのみクリア</h3>
-                <CodeBlock code='<span class="command">npx akhsync async --only behavior</span>' lang='bash' />
+                <h3>ビヘイビアパックのみリンク解除</h3>
+                <CodeBlock code='akhsync async --only behavior' lang='bash' />
             </ContentSection>
 
             <ContentSection>
-                <h2>よくある使用例</h2>
+                <h2>安全性とよくある使用例</h2>
                 <InfoBox>
                     <p>
                         <strong>💡 使用シーン</strong>
                         <br />
-                        開発環境をクリーンな状態に戻したい場合や、特定のアドオンの同期を解除したい場合に使用します。Minecraftの開発環境から不要なアドオンファイルを削除できます。
+                        別のプロジェクトへ切り替える前や、Minecraft の開発用パック一覧をクリーンな状態に戻したい場合に使用します。リンクのみを削除するため、プロジェクト内のソースコードや <code>./build/</code> の成果物は一切削除されません。
                     </p>
                 </InfoBox>
 
-                <Alert type='warning' title='⚠️ 注意'>
+                <Alert type='note' title='📌 実ディレクトリ保護'>
                     <p>
-                        このコマンドは <code>development_{'{type}'}_packs</code> からファイルを削除します。元のソースコードには影響しませんが、実行前に確認することをお勧めします。
+                        <code>async</code> は削除前に対象がジャンクション / シンボリックリンクであることを事前検証します。万が一リンクではない通常のディレクトリやファイルが配置されている場合は削除せずエラーで安全に停止します。
                     </p>
                 </Alert>
             </ContentSection>

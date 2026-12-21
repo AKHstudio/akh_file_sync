@@ -94,8 +94,10 @@ akhsync-docs/
 │   ├── page.module.css          # トップページ用CSS
 │   ├── installation/            # インストールページ
 │   ├── quickstart/              # クイックスタートページ
+│   ├── config/                  # 設定ファイルページ
 │   └── commands/                # コマンド詳細ページ群
 │       ├── commands.module.css  # コマンドページ共通CSS
+│       ├── init/
 │       ├── build/
 │       ├── sync/
 │       ├── async/
@@ -181,7 +183,7 @@ import Sidebar from '@/components/Sidebar/Sidebar';
 **Props:**
 ```typescript
 interface CodeBlockProps {
-  code: string;      // 表示するコード（HTML可）
+  code: string;      // 表示するコード（プレーンテキスト）
   lang?: string;     // 言語名（デフォルト: 'code'）
 }
 ```
@@ -190,9 +192,9 @@ interface CodeBlockProps {
 ```tsx
 import CodeBlock from '@/components/CodeBlock/CodeBlock';
 
-<CodeBlock 
-  code='<span class="command">npm install akhsync</span>' 
-  lang="bash" 
+<CodeBlock
+  code='npm install -D @akhstudio/akhsync'
+  lang='bash'
 />
 ```
 
@@ -462,7 +464,7 @@ import ContentSection from '@/components/ContentSection/ContentSection';
 - package.json設定
 
 ### コマンドページ (app/commands/*/page.tsx)
-各コマンド(build, sync, async, watch, dist)について:
+各コマンド(init, build, sync, async, watch, dist)について:
 - 概要
 - 使用方法
 - 引数とオプション
